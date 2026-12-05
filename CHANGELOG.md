@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.5.0](https://github.com/SloppyBobbert/SudoFill/compare/sudofill-v0.4.0...sudofill-v0.5.0) (2026-12-05)
+
+
+### Features
+
+* **autofill:** add shadow DOM traversal, richer field aliases, multi-city data, and fill highlight ([88348f3](https://github.com/SloppyBobbert/SudoFill/commit/88348f3f0c90f57d0c505c2ad4e145280e606804))
+* **autofill:** add undo autofill, sex radio support, MM/DD/YYYY DOB placeholders, and faster rescans ([fe2a925](https://github.com/SloppyBobbert/SudoFill/commit/fe2a925e77a65a7363077d5ecd20b2e8297afcd4))
+* **autofill:** persist sticky session persona per active mailbox for multi-step signups ([1f953d2](https://github.com/SloppyBobbert/SudoFill/commit/1f953d299be547fc6fe3380b87106508246a9544))
+* **docs:** add inbox search, unread filter, plain reader mode, and keyboard shortcuts ([b2533dc](https://github.com/SloppyBobbert/SudoFill/commit/b2533dc58f89ca37a2177024bc511850e07f4ebc))
+* **docs:** add message deletion, unread tab title, link previews, and auto-copy on create ([bdb8c64](https://github.com/SloppyBobbert/SudoFill/commit/bdb8c64b42abd8894dd64ce31dbfff9e75f9a55b))
+* **docs:** overhaul web mailbox demo UI and verification extraction ([cf9f057](https://github.com/SloppyBobbert/SudoFill/commit/cf9f057394dec78a0b61f6100e3be2298124e4ec))
+* **email:** support deleting individual messages from active mailbox ([9273c70](https://github.com/SloppyBobbert/SudoFill/commit/9273c70080801166127059e83d01be3b4ccec35c))
+* **ui:** add inbox search, keyboard nav, persona preview, and history search/export ([a55bc0c](https://github.com/SloppyBobbert/SudoFill/commit/a55bc0c23188056dcb9bcf8eb6c4c24a68ef08e0))
+* **ui:** add session persona drawer, filled-field pills, reader mode toggle, and shortcuts to popup/sidepanel ([ceb97aa](https://github.com/SloppyBobbert/SudoFill/commit/ceb97aa20cd6e6c76cfab462ec13adc560415c10))
+* **ui:** add undo autofill, message deletion, live persona sync, link previews, and unread tab title ([ad92bb6](https://github.com/SloppyBobbert/SudoFill/commit/ad92bb6f0903fbbd15151abd9db1f17d1ce16752))
+* **ui:** introduce obsidian zinc design system and harden email html rendering ([1f7f262](https://github.com/SloppyBobbert/SudoFill/commit/1f7f2626361ca29fad2c2338169fca37a8ccef69))
+* **ui:** redesign popup, sidepanel, full-page mailbox, and options page ([0dcae32](https://github.com/SloppyBobbert/SudoFill/commit/0dcae323ed82d18697e37701eccdc5b3a1d0b213))
+* **verification:** extract next-line/spaced OTP codes and support shadow DOM and hyphenated segmented fills ([e699144](https://github.com/SloppyBobbert/SudoFill/commit/e6991443f54bb842785472a2978da4029600cb90))
+
+
+### Bug Fixes
+
+* bind receiver in webext api helper and ignore local .slim worktrees ([0c0ccf0](https://github.com/SloppyBobbert/SudoFill/commit/0c0ccf032517104eb3176a924a0bd0c6c5976987))
+* **docs:** declare HTMLElement global for eslint ([a43c201](https://github.com/SloppyBobbert/SudoFill/commit/a43c20117f66c93ac7d1c4421a21690b481a13c9))
+* harden autofill DOM helpers and redesign in-page verification toast ([f017007](https://github.com/SloppyBobbert/SudoFill/commit/f0170071ed0d56e42c8a811340fb72588b218c24))
+* harden background lifecycle, polling cadence, read state, and token refresh ([2f439dc](https://github.com/SloppyBobbert/SudoFill/commit/2f439dcb2e48112c031774ed27d780d1314de6a0))
+
+
+### Performance Improvements
+
+* **email:** use Web Crypto in Mail.tm client, trim faker locale, and add message delete API ([595f833](https://github.com/SloppyBobbert/SudoFill/commit/595f8336bf6122a6925b6b0ee308205ae57f35a1))
+
 ## [0.4.0](https://github.com/bdtran2002/SudoFill/compare/sudofill-v0.3.1...sudofill-v0.4.0) (2026-04-24)
 
 

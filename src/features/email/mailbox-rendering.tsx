@@ -592,16 +592,19 @@ export function MailboxVerificationActions({
 export function MailboxMessageBody({
   message,
   onOpenLink,
+  mode = 'formatted',
 }: {
   message: Pick<MailboxMessageDetail, 'text' | 'html'>;
   onOpenLink: (url: string) => void;
+  mode?: 'formatted' | 'plain';
 }) {
   const htmlContent = useMemo(
-    () => (message.html ? renderSanitizedHtml(message.html, onOpenLink) : []),
-    [message.html, onOpenLink],
+    () =>
+      mode === 'formatted' && message.html ? renderSanitizedHtml(message.html, onOpenLink) : [],
+    [message.html, mode, onOpenLink],
   );
 
-  if (htmlContent.length > 0) {
+  if (mode === 'formatted' && htmlContent.length > 0) {
     return <div className='space-y-1 break-words'>{htmlContent}</div>;
   }
 

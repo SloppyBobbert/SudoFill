@@ -1,178 +1,134 @@
-<p align="center">
-  <img src="./assets/darkmode_ui.png" alt="SudoFill icon" width="240" />
-</p>
+<div align="center">
+  <img src="./assets/darkmode_ui.png" alt="SudoFill icon" width="112" />
+  <h1>SudoFill</h1>
+  <p>
+    <strong>Disposable Mail.tm inboxes, signup form autofill, and verification extraction in one browser extension.</strong>
+  </p>
+  <p>
+    <a href="https://github.com/SloppyBobbert/SudoFill/actions/workflows/ci.yml">
+      <img alt="CI" src="https://img.shields.io/github/actions/workflow/status/SloppyBobbert/SudoFill/ci.yml?branch=main&style=flat-square&label=CI" />
+    </a>
+    <a href="https://github.com/SloppyBobbert/SudoFill/actions/workflows/actionlint.yml">
+      <img alt="Actionlint" src="https://img.shields.io/github/actions/workflow/status/SloppyBobbert/SudoFill/actionlint.yml?branch=main&style=flat-square&label=Actionlint" />
+    </a>
+    <a href="https://github.com/SloppyBobbert/SudoFill/actions/workflows/release.yml">
+      <img alt="Release" src="https://img.shields.io/github/actions/workflow/status/SloppyBobbert/SudoFill/release.yml?style=flat-square&label=Release" />
+    </a>
+    <a href="./LICENSE">
+      <img alt="License: GPLv3" src="https://img.shields.io/badge/license-GPLv3-e5484d?style=flat-square" />
+    </a>
+    <a href="https://sloppybobbert.github.io/SudoFill/">
+      <img alt="Live Demo" src="https://img.shields.io/badge/demo-GitHub%20Pages-18181b?style=flat-square" />
+    </a>
+  </p>
+  <p>
+    <a href="#features">Features</a> ·
+    <a href="#surfaces">Surfaces</a> ·
+    <a href="#autofill-capabilities">Autofill</a> ·
+    <a href="#privacy--storage">Privacy</a> ·
+    <a href="#development">Development</a>
+  </p>
+</div>
 
-<h1 align="center">SudoFill</h1>
+---
 
-<p align="center">
-  Temporary inboxes, fast signup autofill, and verification links in one browser extension.
-</p>
+**SudoFill** keeps your personal inbox out of short-lived signups. Spin up a session-only Mail.tm mailbox, autofill common registration forms on demand, and extract verification links or one-time codes without leaving the page.
 
-<p align="center">
-  Live demo: <a href="https://bdtran2002.github.io/SudoFill/">bdtran2002.github.io/SudoFill</a>
-</p>
+Try the web mailbox demo at [sloppybobbert.github.io/SudoFill](https://sloppybobbert.github.io/SudoFill/) (`docs/`).
 
-<p align="center">
-  <a href="https://github.com/bdtran2002/SudoFill/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/bdtran2002/SudoFill/actions/workflows/ci.yml/badge.svg" /></a>
-  <a href="https://github.com/bdtran2002/SudoFill/actions/workflows/actionlint.yml"><img alt="Actionlint" src="https://github.com/bdtran2002/SudoFill/actions/workflows/actionlint.yml/badge.svg" /></a>
-  <a href="https://github.com/bdtran2002/SudoFill/actions/workflows/release.yml"><img alt="Release" src="https://github.com/bdtran2002/SudoFill/actions/workflows/release.yml/badge.svg" /></a>
-  <a href="./LICENSE"><img alt="License: GPLv3" src="https://img.shields.io/badge/license-GPLv3-blue.svg" /></a>
-</p>
+---
 
-SudoFill is a browser extension for short-lived signups. It gives you a disposable mailbox, helps fill common registration forms, and keeps verification emails nearby so you do not have to use your personal inbox.
+## Features
 
-## Highlights
-
-- Disposable Mail.tm inboxes with create, refresh, discard, and copy actions
-- Built-in mailbox UI for reading messages, rendering useful email content, and opening detected verification links
-- Autofill for common signup fields like name, birth date, address, email, and optional generated passwords
-- Domain-aware verification popup for matching pages, with link and code shortcuts
-- Shared autofill settings page for tuning profile defaults, verification helpers, and local history behavior
-- Full-page mailbox view for reviewing incoming mail more comfortably
-- Local-first settings: autofill preferences stay in browser storage
+- **Disposable Mail.tm Inboxes** — Create, sync, copy, and discard temporary mailboxes with automatic token refresh, exponential backoff polling, and live snapshot broadcasts across open extension views.
+- **On-Demand Signup Autofill** — Generates realistic persona data (`@faker-js/faker`) for emails, names, birth dates, addresses, and optional passwords, targeted strictly to the active signup form.
+- **Verification Extraction & In-Page Toast** — Scores and surfaces recommended verification links and OTP codes inside the mailbox, with one-click page code-filling and an optional top-right toast on matching sites.
+- **Safe Email Rendering** — Strips tracking pixels (`<img>`, `<svg>`), remote media, dark-mode-breaking inline colors, and fixed layout widths before rendering HTML mail.
+- **Full-Page 3-Pane Reader & Settings** — Includes a dedicated 3-pane mailbox tab, grouped identity/security settings, and a responsive local usage history log with revealable password controls.
 
 ## Surfaces
 
-| Browser | Surface           | Notes                                  |
-| ------- | ----------------- | -------------------------------------- |
-| Firefox | Toolbar popup     | Fast compact flow from the browser bar |
-| Chrome  | Side panel        | Wider mailbox and autofill workflow    |
-| Both    | Full-page mailbox | Better for reading and managing email  |
-| Both    | Options page      | Adjust autofill defaults and behavior  |
+| Browser | Surface           | Purpose                                                               |
+| ------- | ----------------- | --------------------------------------------------------------------- |
+| Firefox | Toolbar popup     | Compact `400×560` flow for creating mail, autofilling, and reading    |
+| Firefox | Sidebar           | Persistent side-by-side inbox alongside signup tabs                   |
+| Chrome  | Side panel        | Docked mailbox and autofill workflow                                  |
+| Both    | Full-page mailbox | 3-pane desktop mail reader for managing messages and extracting links |
+| Both    | Options page      | Identity defaults, verification toast toggle, and local history log   |
+| Web     | GitHub Pages demo | Static Mail.tm web client in `docs/` (extension autofill excluded)    |
 
-## Core workflow
+## How It Works
 
-1. Open SudoFill.
-2. Create a temporary mailbox.
-3. Open the signup page you want to fill.
-4. Run autofill from the popup or side panel on that site tab.
-5. Wait for the verification email.
-6. Use the mailbox's recommended verification action, or the in-page popup when you are already on the matching site.
+1. Open the SudoFill popup (Firefox) or side panel (Chrome) and click **Create temp email**.
+2. Navigate to the signup page you want to complete (`https://` pages only).
+3. Click **Autofill page** to populate detected registration fields using your configured defaults.
+4. Watch the inbox or the optional in-page verification toast for incoming links and codes, then click to open, copy, or fill the OTP directly into the page.
 
-## What SudoFill can fill
+## Autofill Capabilities
 
-SudoFill works best on standard account-creation forms and similar onboarding flows.
+SudoFill scores form scopes and field descriptors (`name`, `id`, `autocomplete`, `aria-label`, `<label>`, and nearby text) to target registration flows accurately.
 
-It commonly fills:
+| Supported fields                                          | Safety guardrails                                                |
+| --------------------------------------------------------- | ---------------------------------------------------------------- |
+| Email address (bound to your active Mail.tm inbox)        | Skips hidden, disabled, and read-only inputs                     |
+| First, last, and full name; business/company name         | Preserves any field that already has a user-entered value        |
+| Date of birth (ISO, `MM/DD/YYYY`, and split month/day/yr) | Avoids login, newsletter, search, checkout, and reset forms      |
+| Sex / gender when requested                               | Keeps username/handle fields untouched unless manually entered   |
+| Street, apt/suite, city, state, country, and postal code  | Password autofill is **off by default** and never runs on logins |
 
-- email
-- first name, last name, or full name
-- date of birth
-- sex or gender when a form asks for it
-- business name in some signup layouts
-- street, city, state, country, and postal code
+### Configurable Options
 
-It also tries to avoid bad fills by skipping:
+From the **Options** page you can tune generated address toggles, preferred US state, min/max age range (`18–99`), sex bias, the domain-aware verification toast, optional password generation, and optional local usage history (with per-field controls for name, age, address, and password retention).
 
-- hidden fields
-- read-only fields
-- fields that already contain user-entered values
-- pages that do not look like a normal signup flow
+## Privacy & Storage
 
-## Autofill settings
+| Data / Component    | Storage / Network Behavior                                                 |
+| ------------------- | -------------------------------------------------------------------------- |
+| Mail.tm API         | Communicates with `https://api.mail.tm/*` to create inboxes and fetch mail |
+| Mailbox session     | Stored in browser `session` storage; cleared when the session ends         |
+| Autofill settings   | Stored locally in browser `sync` storage                                   |
+| Usage history       | Opt-in only; stored in `local` storage **unencrypted** on the device       |
+| Generated passwords | Opt-in only; any saved history passwords are **unencrypted** and local     |
+| Autofill execution  | Runs only when explicitly triggered by the user from the extension UI      |
+| Email HTML body     | Sanitized via `DOMParser`; scripts, forms, styles, and images are stripped |
 
-The Options page controls the generated profile SudoFill uses during autofill.
+> [!NOTE]
+> SudoFill is designed for short-lived signups. Accounts requiring SMS/phone verification or non-`https://` pages are not supported.
 
-You can tune:
+## Development
 
-- generated address on or off
-- preferred US state
-- age range
-- whether generated profiles lean male, female, or nonbinary when a form asks
-- whether the verification assist popup appears on matching pages
-- whether local autofill usage history is saved
-- whether generated passwords are filled on signup-style password setup steps
+Built with **Bun**, **WXT**, **React 19**, **Tailwind CSS v4**, and **TypeScript**.
 
-These settings are saved in browser storage. If you enable usage history, the saved entries stay local to the browser on that device and are not encrypted. Password autofill is default-off, and saved passwords are also local-only, not encrypted, and should be treated as unsafe.
-
-## Privacy and behavior
-
-- SudoFill talks to `https://api.mail.tm/*` to create temporary inboxes and fetch messages.
-- Temporary mailbox session state is stored in browser session storage.
-- Autofill preferences are stored in synced browser storage.
-- Optional autofill usage history is stored in local browser storage and is not encrypted.
-- Optional saved passwords in usage history are also stored in local browser storage and are not encrypted.
-- Autofill only runs when you explicitly trigger it from the extension UI.
-- The extension does not download and execute remote code.
-- Verification links and codes are surfaced as recommendations from parsed email content.
-
-## Limitations
-
-- Best for short-lived signups, not accounts you plan to keep long-term
-- Sites that require phone or SMS verification are not supported
-- Very custom or multi-step forms may still need manual fixes
-- Autofill only targets normal `https://` pages
-- Verification popup matching is heuristic-based, so emails sent from unrelated delivery domains may not surface in-page
-- Password autofill is heuristic-based and only intended for signup or password-setup flows, so some edge-case forms may still need manual input
-
-## Demo site
-
-- Live demo: `https://bdtran2002.github.io/SudoFill/`
-- Source: `docs/index.html`
-- Deployment: `.github/workflows/pages.yml`
-
-The GitHub Pages site is a lightweight static demo page deployed from the repository's Pages workflow on pushes to `main`.
-
-## Developer setup
-
-SudoFill uses **Bun**, **WXT**, **React**, and **TypeScript**.
-
-### Install
+### Setup & Local Development
 
 ```bash
 bun install
-```
 
-### Run locally
-
-Firefox:
-
-```bash
+# Run in development mode
 bun run dev:firefox
-```
-
-Chrome:
-
-```bash
 bun run dev:chrome
 ```
 
-Quick local verification:
+### Verification & Builds
 
 ```bash
+# Full CI check (version sync, ESLint, Prettier, TypeScript, Vitest, Firefox bundle, Chrome build)
+bun run ci:check
+
+# Quick local validation
 bun run dev:test
-```
 
-That runs typecheck, unit tests, and production builds for Firefox and Chrome.
-
-### Build bundles
-
-```bash
+# Build or zip extension bundles
 bun run build:firefox
 bun run build:chrome
-```
-
-### Package bundles
-
-```bash
 bun run zip:firefox
 bun run zip:chrome
 ```
 
-### Quality checks
+<details>
+<summary>Firefox Add-on Snapshot &amp; Self-Distribution</summary>
 
-```bash
-bun run lint
-bun run format:check
-bun run typecheck
-bun run test
-bun run release:check
-bun run firefox-addon:check
-```
-
-## Firefox packaging and review
-
-The committed `firefox-addon/` directory is a checked-in Firefox review snapshot. Refresh it with:
+The checked-in [`firefox-addon/`](./firefox-addon) directory mirrors `.output/firefox-mv2` for source-code review reproducibility. Refresh it after any build-affecting change:
 
 ```bash
 bun run firefox-addon:sync
@@ -180,36 +136,20 @@ bun run firefox-addon:sync
 
 For self-distributed Firefox releases:
 
-1. Set a stable `gecko.id` in `firefox.config.ts`.
-2. Optionally set `gecko.update_url` if you host Firefox update metadata yourself.
-3. Run the verification commands.
-4. Build the Firefox package with `bun run zip:firefox`.
-5. Submit the Firefox package to AMO as an **unlisted** add-on for signing.
-6. Host the signed `.xpi` yourself after AMO returns it.
+1. Set a stable `gecko.id` (and optional `gecko.update_url`) in [`firefox.config.ts`](./firefox.config.ts).
+2. Run `bun run ci:check` and package with `bun run zip:firefox`.
+3. Submit the `.xpi` to AMO as an **unlisted** add-on for signing, then distribute the signed package.
+4. See [`SOURCE_CODE_REVIEW.md`](./SOURCE_CODE_REVIEW.md) for reviewer build steps.
 
-Use `SOURCE_CODE_REVIEW.md` for reviewer-facing notes and the exact Firefox review flow.
+Automated CI, Actionlint, GitHub Pages (`docs/`), and `release-please` workflows live in [`.github/workflows/`](./.github/workflows).
 
-## Release workflow
+</details>
 
-The repo ships with automated release plumbing:
-
-- **CI** runs on pushes and pull requests to `main`
-- **Actionlint** validates workflow files
-- **release-please** opens and updates release PRs from `main`
-- **Release** validates the tagged commit, rebuilds browser bundles, packages artifacts, and uploads release assets
-
-release-please keeps these files in sync:
-
-- `package.json`
-- `CHANGELOG.md`
-- `.release-please-manifest.json`
-- `firefox-addon/manifest.json`
-
-## Repository map
+### Architecture
 
 ```mermaid
 flowchart TD
-  WXT[WXT config/build]
+  WXT[wxt.config.ts]
   BG[entrypoints/background.ts]
   Content[entrypoints/content.ts]
   Popup[entrypoints/popup/main.tsx]
@@ -236,17 +176,18 @@ flowchart TD
   Email --> Mailtm
 ```
 
-- `entrypoints/background.ts` — mailbox lifecycle, polling, badge updates, and runtime routing
-- `entrypoints/content.ts` — autofill entrypoint for supported pages
-- `entrypoints/mailbox/main.tsx` — full-page mailbox UI
-- `entrypoints/options/main.tsx` — autofill settings UI
-- `entrypoints/popup/main.tsx` — Firefox popup UI
-- `entrypoints/sidepanel/main.tsx` — Chrome side-panel UI
-- `src/features/email/` — mailbox state, Mail.tm integration, command routing, and email UI
-- `src/features/autofill/` — profile generation, matching heuristics, settings, and content-script fill logic
-- `wxt.config.ts` — manifest generation and browser-specific config
-- `firefox.config.ts` — Firefox ID and optional update URL
+| Path                                                       | Responsibility                                                  |
+| ---------------------------------------------------------- | --------------------------------------------------------------- |
+| [`entrypoints/background.ts`](./entrypoints/background.ts) | Mailbox lifecycle, adaptive polling, token refresh, badge state |
+| [`entrypoints/content.ts`](./entrypoints/content.ts)       | Page autofill listener, OTP fill, Shadow DOM verification toast |
+| [`entrypoints/popup/`](./entrypoints/popup)                | Firefox toolbar popup entrypoint                                |
+| [`entrypoints/sidepanel/`](./entrypoints/sidepanel)        | Chrome side panel & Firefox sidebar entrypoint                  |
+| [`entrypoints/mailbox/`](./entrypoints/mailbox)            | Full-page 3-pane mailbox view                                   |
+| [`entrypoints/options/`](./entrypoints/options)            | Autofill settings and local usage history UI                    |
+| [`src/features/email/`](./src/features/email)              | Mail.tm API client, extractor, sanitizer, shared UI components  |
+| [`src/features/autofill/`](./src/features/autofill)        | Profile generator, heuristic matcher, settings, history store   |
+| [`docs/`](./docs)                                          | Static GitHub Pages web mailbox demo                            |
 
 ## License
 
-GPLv3. See `LICENSE`.
+Licensed under [GPLv3](./LICENSE).

@@ -5,29 +5,80 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="SudoFill Mail is the web mailbox shell for temporary inboxes and verification messages."
+      content="SudoFill Mail is the web mailbox demo for disposable Mail.tm inboxes and verification extraction."
     />
-    <title>SudoFill Mail — Web mailbox</title>
+    <title>SudoFill — Temporary Web Mailbox</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body class="mailbox-page">
     <main class="mailbox-shell" data-shell data-mailbox-state="empty">
       <header class="app-header">
         <a class="brand" href="#top" aria-label="SudoFill Mail home">
-          <span class="brand-mark">SF</span>
+          <svg
+            class="brand-mark"
+            viewBox="0 0 32 32"
+            fill="none"
+            aria-hidden="true"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <rect
+              x="1"
+              y="1"
+              width="30"
+              height="30"
+              rx="8"
+              fill="#18181b"
+              stroke="#2a2a32"
+              stroke-width="1.5"
+            />
+            <path
+              d="M16 5.5L24.5 8.8V15.3C24.5 20.6 20.9 24.8 16 26.5C11.1 24.8 7.5 20.6 7.5 15.3V8.8L16 5.5Z"
+              stroke="#e5484d"
+              stroke-width="1.65"
+              stroke-linejoin="round"
+            />
+            <rect
+              x="11.25"
+              y="10.5"
+              width="9.5"
+              height="6.5"
+              rx="1.2"
+              stroke="#e5484d"
+              stroke-width="1.5"
+            />
+            <path
+              d="M11.75 11.25L16 14.5L20.25 11.25"
+              stroke="#e5484d"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M16 17V22M16 19.5H18.2M16 21.5H17.6"
+              stroke="#e5484d"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+          </svg>
           <span class="brand-copy">
-            <strong>SudoFill Mail</strong>
-            <small>Temporary inbox</small>
+            <strong>SudoFill</strong>
+            <small>Web mailbox</small>
           </span>
         </a>
 
         <nav class="shell-nav" aria-label="Mailbox navigation">
           <a class="shell-nav-link shell-nav-link--active" href="#top">Mailbox</a>
-          <span class="shell-nav-link shell-nav-link--inactive" aria-disabled="true">Settings</span>
+          <span
+            class="shell-nav-link shell-nav-link--inactive"
+            aria-disabled="true"
+            title="Settings are available in the browser extension"
+          >
+            Settings
+          </span>
         </nav>
 
         <div class="header-status" aria-label="Mailbox status">
-          <span class="status-chip status-chip--accent" data-mailbox-availability>Ready</span>
+          <span class="status-chip status-chip--accent" data-mailbox-availability>Idle</span>
           <span class="status-chip" data-mailbox-unread>0 unread</span>
           <span class="status-chip" data-mailbox-polling>Polling off</span>
         </div>
@@ -36,153 +87,120 @@
       <section class="shell-banner" data-mailbox-banner hidden aria-live="polite"></section>
 
       <section class="mailbox-grid" id="top">
-        <aside class="left-rail panel" aria-label="Mailbox actions">
-          <div class="panel-head">
-            <p class="eyebrow">Actions</p>
-            <p class="panel-kicker">Mailbox controls</p>
-          </div>
-
-          <div class="stack" data-mailbox-actions>
-            <button class="action-button action-button--primary" type="button" data-action="create">
-              Create temp email
-            </button>
-            <button class="action-button" type="button" data-action="refresh">Refresh</button>
-            <button class="action-button" type="button" data-action="copy-address">
-              Copy address
-            </button>
-            <button class="action-button" type="button" data-action="discard">
-              Discard mailbox
-            </button>
-          </div>
-
-          <div class="rail-note">
-            <p class="eyebrow">Extension actions</p>
-            <div class="rail-pills" data-extension-actions>
-              <span class="action-pill" aria-disabled="true">Autofill page</span>
-              <span class="action-pill" aria-disabled="true">Fill code</span>
+        <aside class="left-rail" aria-label="Mailbox controls">
+          <div class="rail-section">
+            <p class="eyebrow">Active address</p>
+            <div class="address-box">
+              <p class="mailbox-address" data-mailbox-address>No active mailbox</p>
             </div>
-            <p class="microcopy">Unavailable on the web.</p>
+
+            <div class="stack" data-mailbox-actions>
+              <button
+                class="action-button action-button--primary"
+                type="button"
+                data-action="create"
+              >
+                Create temp email
+              </button>
+              <button class="action-button" type="button" data-action="copy-address">
+                Copy address
+              </button>
+              <button class="action-button" type="button" data-action="refresh">
+                Refresh inbox
+              </button>
+              <button
+                class="action-button action-button--danger"
+                type="button"
+                data-action="discard"
+              >
+                Discard mailbox
+              </button>
+            </div>
           </div>
 
-          <div class="rail-card">
-            <p class="eyebrow">Address</p>
-            <p class="mailbox-address" data-mailbox-address>temp@mail.tm</p>
+          <div class="rail-meta">
+            <div class="meta-row">
+              <span>Last checked</span>
+              <span data-mailbox-last-checked>Not checked yet</span>
+            </div>
+            <div class="meta-row">
+              <span>Status</span>
+              <span data-mailbox-status-copy>Idle</span>
+            </div>
             <p class="microcopy" data-mailbox-disclaimer>
-              Web mailbox version. Extension-only actions are unavailable here.
-            </p>
-          </div>
-
-          <div class="rail-card">
-            <p class="eyebrow">Status</p>
-            <p class="status-copy" data-mailbox-last-checked>Not checked yet</p>
-            <p class="microcopy" data-mailbox-status-copy>
-              Create a temp mailbox to start collecting verification emails.
+              Web demo powered by Mail.tm. Form autofill and in-page code fill require the SudoFill
+              extension.
             </p>
           </div>
         </aside>
 
-        <section class="inbox-column panel" aria-label="Inbox list">
+        <section class="inbox-column" aria-label="Inbox list">
           <div class="column-head">
-            <div>
-              <p class="eyebrow">Inbox</p>
-              <h1>Messages</h1>
+            <div class="column-head-title">
+              <h1>Inbox</h1>
+              <span class="count-pill" data-mailbox-count>0</span>
             </div>
-            <span class="status-chip status-chip--soft" data-mailbox-count>0 messages</span>
           </div>
 
-          <div class="message-list" data-message-list aria-live="polite" aria-busy="false">
-            <button
-              class="message-row is-active"
-              type="button"
-              data-message-id="sample-1"
-              aria-current="true"
-            >
-              <span class="message-dot" aria-hidden="true"></span>
-              <span class="message-meta">
-                <span class="message-topline">
-                  <strong>Welcome to SudoFill</strong>
-                  <time>Just now</time>
-                </span>
-                <span class="message-from">noreply@sudofill.dev</span>
-                <span class="message-snippet"
-                  >Mailbox ready. Create an inbox to start collecting messages.</span
-                >
-              </span>
-            </button>
-
-            <button class="message-row" type="button" data-message-id="sample-2">
-              <span class="message-dot is-unread" aria-hidden="true"></span>
-              <span class="message-meta">
-                <span class="message-topline">
-                  <strong>Verify your account</strong>
-                  <time>2 min</time>
-                </span>
-                <span class="message-from">accounts@service.example</span>
-                <span class="message-snippet"
-                  >Open the link or use the code to finish sign up.</span
-                >
-              </span>
-            </button>
-
-            <button class="message-row" type="button" data-message-id="sample-3">
-              <span class="message-dot" aria-hidden="true"></span>
-              <span class="message-meta">
-                <span class="message-topline">
-                  <strong>Security notice</strong>
-                  <time>8 min</time>
-                </span>
-                <span class="message-from">security@service.example</span>
-                <span class="message-snippet">One-time code and link details appear here.</span>
-              </span>
-            </button>
-          </div>
+          <div class="message-list" data-message-list aria-live="polite" aria-busy="false"></div>
         </section>
 
-        <section class="detail-column panel" aria-label="Message detail">
+        <section class="detail-column" aria-label="Message detail">
           <div class="detail-shell" data-message-detail>
             <div class="detail-empty" data-detail-empty>
-              <p class="eyebrow">Message detail</p>
-              <h2>Pick a message</h2>
-              <p>Select a message to review the body, link, and code details.</p>
+              <p class="eyebrow">Message reader</p>
+              <h2>No message selected</h2>
+              <p>
+                Create a temporary mailbox and select a message to inspect its content and
+                verification codes.
+              </p>
             </div>
 
             <article class="detail-view" data-detail-view hidden>
               <div class="detail-head">
                 <div class="detail-title-group">
-                  <button class="detail-back" type="button" data-detail-back>Back to inbox</button>
-                  <p class="eyebrow">Selected message</p>
-                  <h2 data-detail-subject>Verify your account</h2>
-                  <p class="detail-from" data-detail-from>accounts@service.example</p>
+                  <button class="detail-back" type="button" data-detail-back>
+                    &larr; Back to inbox
+                  </button>
+                  <h2 data-detail-subject></h2>
+                  <p class="detail-from" data-detail-from></p>
                 </div>
-                <time class="detail-time" data-detail-time>2 min ago</time>
+                <time class="detail-time" data-detail-time></time>
               </div>
 
-              <div class="detail-primary" data-detail-primary></div>
-
-              <div class="detail-secondary" data-detail-secondary></div>
-
-              <div class="detail-body" data-detail-body>
-                <p>
-                  Your verification code is ready. Open the link in the same browser session, or
-                  copy the code into the matching signup page.
-                </p>
+              <div class="detail-actions-panel" data-detail-actions-panel hidden>
+                <div class="detail-primary" data-detail-primary></div>
+                <div class="detail-secondary" data-detail-secondary></div>
               </div>
 
-              <div class="detail-foot" data-detail-meta>
-                <span class="meta-chip">1 link</span>
-                <span class="meta-chip">1 code</span>
-                <span class="meta-chip">Unread</span>
-              </div>
+              <div class="detail-body" data-detail-body></div>
+
+              <div class="detail-foot" data-detail-meta></div>
             </article>
           </div>
         </section>
       </section>
 
       <footer class="page-footer">
-        <span data-mailbox-footer>Web mailbox version</span>
-        <span>Extension-only actions are unavailable here.</span>
+        <span data-mailbox-footer>Web mailbox demo · Powered by Mail.tm</span>
+        <a href="https://github.com/bdtran2002/SudoFill" target="_blank" rel="noreferrer noopener">
+          GitHub
+        </a>
       </footer>
     </main>
+
+    <dialog class="confirm-dialog" data-discard-dialog aria-labelledby="discard-dialog-title">
+      <div class="confirm-dialog-body">
+        <h3 id="discard-dialog-title">Discard this mailbox?</h3>
+        <p>This permanently deletes the temporary Mail.tm address and clears cached messages.</p>
+      </div>
+      <div class="confirm-dialog-actions">
+        <button class="action-button" type="button" data-discard-cancel>Keep mailbox</button>
+        <button class="action-button action-button--primary" type="button" data-discard-confirm>
+          Discard
+        </button>
+      </div>
+    </dialog>
 
     <template id="message-row-template">
       <button class="message-row" type="button" data-message-id="">
@@ -196,22 +214,6 @@
           <span class="message-snippet" data-message-snippet></span>
         </span>
       </button>
-    </template>
-
-    <template id="detail-template">
-      <article class="detail-view">
-        <div class="detail-head">
-          <div class="detail-title-group">
-            <p class="eyebrow">Selected message</p>
-            <h2 data-detail-subject></h2>
-            <p class="detail-from" data-detail-from></p>
-          </div>
-          <time class="detail-time" data-detail-time></time>
-        </div>
-        <div class="detail-actions" data-detail-actions></div>
-        <div class="detail-body" data-detail-body></div>
-        <div class="detail-foot" data-detail-meta></div>
-      </article>
     </template>
 
     <script src="./app.js"></script>

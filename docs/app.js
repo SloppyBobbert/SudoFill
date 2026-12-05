@@ -164,8 +164,12 @@
     document.querySelectorAll('button[data-action]').forEach((button) => {
       const action = button.dataset.action;
       const requiresSession =
-        action === 'refresh' || action === 'copy-address' || action === 'discard';
-      button.disabled = state.busy || (requiresSession && !hasSession);
+        action === 'refresh' ||
+        action === 'copy-address' ||
+        action === 'discard' ||
+        action === 'delete-message';
+      const missingMessage = action === 'delete-message' && !state.selectedMessageId;
+      button.disabled = state.busy || (requiresSession && !hasSession) || missingMessage;
     });
   }
 
@@ -258,6 +262,10 @@
     }
 
     elements.shell?.setAttribute('data-mailbox-state', hasSession ? 'active' : 'empty');
+    document.title =
+      unreadCount > 0
+        ? `(${unreadCount}) SudoFill — Temporary Web Mailbox`
+        : 'SudoFill — Temporary Web Mailbox';
     renderLayout();
     renderActionStates();
   }
@@ -901,6 +909,10 @@
       }
 
       if (tagName === 'a') {
+        const href = element.getAttribute('href');
+        if (href) {
+          element.setAttribute('title', href);
+        }
         element.setAttribute('target', '_blank');
         element.setAttribute('rel', 'noreferrer noopener');
       }
@@ -975,7 +987,19 @@
           state.locallyReadIds = new Set();
           saveSession();
           await refreshInbox();
-          setStatus('Temporary mailbox ready.', 'success');
+          let copiedAddress = false;
+          if (navigator.clipboard?.writeText) {
+            try {
+              await navigator.clipboard.writeText(account.address);
+              copiedAddress = true;
+            } catch {
+              // Ignore clipboard permission denials outside user gestures.
+            }
+          }
+          setStatus(
+            copiedAddress ? 'Mailbox ready — address copied.' : 'Temporary mailbox ready.',
+            'success',
+          );
           startPolling();
           return;
         } catch (error) {
@@ -1036,6 +1060,31 @@
       stopPolling();
       setStatus('Mailbox discarded.', 'success');
       render();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteSelectedMessage() {
+    const messageId = state.selectedMessageId;
+    if (!state.session?.token || !messageId) {
+      return;
+    }
+
+    setBusy(true);
+    setStatus('Deleting message…');
+
+    try {
+      await api(`/messages/${messageId}`, { method: 'DELETE' });
+      state.messages = state.messages.filter((message) => message.id !== messageId);
+      state.unreadIds.delete(messageId);
+      state.locallyReadIds.delete(messageId);
+      state.selectedMessageId = null;
+      state.selectedMessage = null;
+      setStatus('Message deleted.', 'success');
+      render();
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Could not delete message.', 'error');
     } finally {
       setBusy(false);
     }
@@ -1245,6 +1294,11 @@
 
     if (action === 'discard') {
       requestDiscardMailbox();
+      return;
+    }
+
+    if (action === 'delete-message') {
+      await deleteSelectedMessage();
     }
   }
 

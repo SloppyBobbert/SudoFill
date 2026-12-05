@@ -660,6 +660,33 @@ a:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.detail-delete {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-dim);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.detail-delete:hover:not(:disabled) {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.detail-delete:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .detail-actions-panel {
   flex: 0 0 auto;
   display: flex;

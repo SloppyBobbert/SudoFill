@@ -1,5 +1,3 @@
-import { faker } from '@faker-js/faker';
-
 export type StateAddressSample = {
   city: string;
   postalCode: string;
@@ -269,5 +267,5 @@ export function getAddressSampleForState(state: string): StateAddressSample | nu
     return null;
   }
 
-  return faker.helpers.arrayElement([...samples]);
+  return samples[Math.floor(Math.random() * samples.length)] ?? null;
 }

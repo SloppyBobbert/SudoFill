@@ -1,4 +1,3 @@
-import { faker } from '@faker-js/faker';
 import { errAsync, okAsync, ResultAsync } from 'neverthrow';
 
 import { toUnexpectedMailboxError, type MailboxError } from './errors';
@@ -9,6 +8,40 @@ import type { ActiveMailboxSession, MailboxMessageDetail, MailboxMessageSummary 
 const MAIL_TM_API_BASE_URL = 'https://api.mail.tm';
 const MAIL_TM_REQUEST_TIMEOUT_MS = 15_000;
 
+const LOWER_ALPHANUMERIC_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
+const ALPHANUMERIC_ALPHABET = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+
+function getRandomIndex(maxExclusive: number): number {
+  if (maxExclusive <= 1) {
+    return 0;
+  }
+
+  const cryptoApi = globalThis.crypto;
+  if (typeof cryptoApi?.getRandomValues === 'function') {
+    const limit = Math.floor(0x1_0000_0000 / maxExclusive) * maxExclusive;
+    const buffer = new Uint32Array(1);
+
+    for (;;) {
+      cryptoApi.getRandomValues(buffer);
+      const value = buffer[0] ?? 0;
+      if (value < limit) {
+        return value % maxExclusive;
+      }
+    }
+  }
+
+  return Math.floor(Math.random() * maxExclusive);
+}
+
+function createRandomString(alphabet: string, length: number): string {
+  let result = '';
+
+  for (let index = 0; index < length; index += 1) {
+    result += alphabet[getRandomIndex(alphabet.length)] ?? alphabet[0]!;
+  }
+
+  return result;
+}
 interface MailTmCollection<T> {
   'hydra:member': T[];
 }
@@ -47,7 +80,7 @@ interface MailTmMessageDetailResponse extends MailTmMessageListItem {
 /**
  * Performs a Mail.tm API request and normalizes transport and response errors.
  */
-function mailTmFetch<T>(path: string, init?: RequestInit): ResultAsync<T, MailboxError> {
+function mailTmRequest(path: string, init?: RequestInit): ResultAsync<Response, MailboxError> {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timeoutId = controller
     ? setTimeout(() => {
@@ -84,10 +117,16 @@ function mailTmFetch<T>(path: string, init?: RequestInit): ResultAsync<T, Mailbo
       });
     }
 
-    return ResultAsync.fromPromise(response.json() as Promise<T>, (error) =>
-      toUnexpectedMailboxError(error, 'Mail.tm returned an invalid response'),
-    );
+    return okAsync(response);
   });
+}
+
+function mailTmFetch<T>(path: string, init?: RequestInit): ResultAsync<T, MailboxError> {
+  return mailTmRequest(path, init).andThen((response) =>
+    ResultAsync.fromPromise(response.json() as Promise<T>, (error) =>
+      toUnexpectedMailboxError(error, 'Mail.tm returned an invalid response'),
+    ),
+  );
 }
 
 /**
@@ -115,7 +154,7 @@ export function listAvailableMailTmDomains(): ResultAsync<string[], MailboxError
  * Generates a random Mail.tm mailbox address for a given domain.
  */
 function createMailboxAddress(domain: string) {
-  const localPart = faker.string.alphanumeric({ casing: 'lower', length: 12 });
+  const localPart = createRandomString(LOWER_ALPHANUMERIC_ALPHABET, 12);
   return `${localPart}@${domain}`;
 }
 
@@ -123,7 +162,7 @@ function createMailboxAddress(domain: string) {
  * Generates a random password for a temporary Mail.tm account.
  */
 function createMailboxPassword() {
-  return faker.string.alphanumeric({ length: 20 });
+  return createRandomString(ALPHANUMERIC_ALPHABET, 20);
 }
 
 function createMailTmJsonRequest(body: unknown): RequestInit {
@@ -137,7 +176,7 @@ function createMailTmJsonRequest(body: unknown): RequestInit {
 }
 
 function createMailTmCredentials(availableDomains: string[]) {
-  const domain = faker.helpers.arrayElement(availableDomains);
+  const domain = availableDomains[getRandomIndex(availableDomains.length)] ?? availableDomains[0]!;
   const address = createMailboxAddress(domain);
   const password = createMailboxPassword();
 
@@ -321,6 +360,19 @@ export function getMailTmMessage(
       verification,
     };
   });
+}
+
+/**
+ * Deletes an individual message from a Mail.tm mailbox.
+ */
+export function deleteMailTmMessage(
+  token: string,
+  messageId: string,
+): ResultAsync<void, MailboxError> {
+  return mailTmRequest(`/messages/${messageId}`, {
+    method: 'DELETE',
+    headers: createMailTmAuthHeaders(token),
+  }).map(() => undefined);
 }
 
 /**

@@ -1,30 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@faker-js/faker', () => ({
-  faker: {
-    string: {
-      alphanumeric: vi.fn(),
-    },
-    helpers: {
-      arrayElement: vi.fn(),
-    },
-  },
-}));
-
-import { faker } from '@faker-js/faker';
-
 import {
   createMailTmSession,
   deleteMailTmAccount,
+  deleteMailTmMessage,
   getMailTmMessage,
   listMailTmMessages,
   listAvailableMailTmDomains,
   markMailTmMessageSeen,
   refreshMailTmToken,
 } from './mail-tm';
-
-const alphanumericMock = faker.string.alphanumeric as unknown as ReturnType<typeof vi.fn>;
-const arrayElementMock = faker.helpers.arrayElement as unknown as ReturnType<typeof vi.fn>;
 
 const session = {
   address: 'test@example.com',
@@ -54,13 +39,18 @@ describe('mail-tm', () => {
     vi.restoreAllMocks();
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2025-01-01T00:00:00.000Z'));
-    alphanumericMock.mockReset();
-    arrayElementMock.mockReset();
-    alphanumericMock.mockImplementation((options?: number | { length?: number }) => {
-      const length = typeof options === 'number' ? options : options?.length;
-      return length === 20 ? 'abcdefghijklmnopqrst' : 'abcdefghijkl';
+
+    let nextRandomValue = 0;
+    vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation((array) => {
+      if (array instanceof Uint32Array) {
+        for (let index = 0; index < array.length; index += 1) {
+          array[index] = nextRandomValue;
+          nextRandomValue += 1;
+        }
+      }
+
+      return array;
     });
-    arrayElementMock.mockImplementation((items: string[]) => items[0]);
   });
 
   it('creates a session from the first active public domain', async () => {
@@ -85,7 +75,7 @@ describe('mail-tm', () => {
     if (result.isOk()) {
       expect(result.value).toEqual({
         address: 'abcdefghijkl@public.example',
-        password: 'abcdefghijklmnopqrst',
+        password: 'mnopqrstuvwxyzABCDEF',
         token: 'token-1',
         accountId: 'acct-1',
         browserNotificationMessageIds: [],
@@ -103,21 +93,16 @@ describe('mail-tm', () => {
     expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: 'POST' });
     expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
       address: 'abcdefghijkl@public.example',
-      password: 'abcdefghijklmnopqrst',
+      password: 'mnopqrstuvwxyzABCDEF',
     });
     expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({
       address: 'abcdefghijkl@public.example',
-      password: 'abcdefghijklmnopqrst',
+      password: 'mnopqrstuvwxyzABCDEF',
     });
   });
 
   it('retries account creation once with fresh credentials', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch');
-    alphanumericMock
-      .mockReturnValueOnce('firstaddress')
-      .mockReturnValueOnce('firstpassword1234567')
-      .mockReturnValueOnce('secondaddress')
-      .mockReturnValueOnce('secondpassword12345');
 
     fetchMock.mockResolvedValueOnce(
       mockJsonResponse({
@@ -126,7 +111,7 @@ describe('mail-tm', () => {
     );
     fetchMock.mockResolvedValueOnce(mockJsonResponse({}, { status: 422 }));
     fetchMock.mockResolvedValueOnce(
-      mockJsonResponse({ id: 'acct-2', address: 'secondaddress@public.example' }),
+      mockJsonResponse({ id: 'acct-2', address: '6789abcdefgh@public.example' }),
     );
     fetchMock.mockResolvedValueOnce(mockJsonResponse({ token: 'token-2' }));
 
@@ -135,26 +120,26 @@ describe('mail-tm', () => {
     expect(result.isErr()).toBe(false);
     if (result.isOk()) {
       expect(result.value).toMatchObject({
-        address: 'secondaddress@public.example',
-        password: 'secondpassword12345',
+        address: '6789abcdefgh@public.example',
+        password: 'STUVWXYZ0123456789ab',
         token: 'token-2',
         accountId: 'acct-2',
       });
     }
 
     expect(fetchMock).toHaveBeenCalledTimes(4);
-    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
-      address: 'firstaddress@public.example',
-      password: 'firstpassword1234567',
+    const firstBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body));
+    const secondBody = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body));
+    const tokenBody = JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body));
+    expect(firstBody).toEqual({
+      address: 'abcdefghijkl@public.example',
+      password: 'mnopqrstuvwxyzABCDEF',
     });
-    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({
-      address: 'secondaddress@public.example',
-      password: 'secondpassword12345',
+    expect(secondBody).toEqual({
+      address: '6789abcdefgh@public.example',
+      password: 'STUVWXYZ0123456789ab',
     });
-    expect(JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body))).toEqual({
-      address: 'secondaddress@public.example',
-      password: 'secondpassword12345',
-    });
+    expect(tokenBody).toEqual(secondBody);
   });
 
   it('returns the retry error when account creation still fails', async () => {
@@ -202,7 +187,7 @@ describe('mail-tm', () => {
     if (result.isOk()) {
       expect(result.value).toMatchObject({
         address: 'abcdefghijkl@public.example',
-        password: 'abcdefghijklmnopqrst',
+        password: 'mnopqrstuvwxyzABCDEF',
         token: 'token-1',
         accountId: 'acct-1',
       });
@@ -211,11 +196,11 @@ describe('mail-tm', () => {
     expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({
       address: 'abcdefghijkl@public.example',
-      password: 'abcdefghijklmnopqrst',
+      password: 'mnopqrstuvwxyzABCDEF',
     });
     expect(JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body))).toEqual({
       address: 'abcdefghijkl@public.example',
-      password: 'abcdefghijklmnopqrst',
+      password: 'mnopqrstuvwxyzABCDEF',
     });
   });
 
@@ -537,5 +522,34 @@ describe('mail-tm', () => {
     if (messages.isOk()) {
       expect(messages.value).toEqual([]);
     }
+  });
+
+  it('deletes individual messages and surfaces API errors', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({ ok: true, status: 204 } as Response)
+      .mockResolvedValueOnce(mockJsonResponse({}, { status: 404 }));
+
+    const okResult = await deleteMailTmMessage('token-1', 'msg-9');
+    const errResult = await deleteMailTmMessage('token-1', 'msg-missing');
+
+    expect(okResult.isOk()).toBe(true);
+    expect(errResult.isErr()).toBe(true);
+    if (errResult.isErr()) {
+      expect(errResult.error).toEqual({
+        type: 'mail-tm-request',
+        status: 404,
+        message: 'Mail.tm request failed with 404',
+      });
+    }
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.mail.tm/messages/msg-9',
+      expect.objectContaining({
+        method: 'DELETE',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer token-1',
+        }),
+      }),
+    );
   });
 });

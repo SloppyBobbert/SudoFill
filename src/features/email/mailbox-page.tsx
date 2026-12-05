@@ -1,19 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
   Copy,
+  Dices,
+  Eye,
+  EyeOff,
   Inbox,
   Mail,
   Plus,
   RefreshCw,
+  Search,
   Settings,
   Trash2,
+  X,
 } from 'lucide-react';
 
 import { BrandMark } from '../../components/brand-mark';
 import { ConfirmDialog } from '../../components/confirm-dialog';
 import { GithubFooter } from '../../components/github-footer';
+import { getOrCreateSessionProfile, regenerateSessionProfile } from '../autofill/session-profile';
+import { getStoredAutofillSettings } from '../autofill/settings';
+import type { GeneratedProfile } from '../autofill/types';
 import { EMPTY_MAILBOX_SNAPSHOT } from './state';
 import type { MailboxCommand, MailboxSnapshot } from './types';
 import {
@@ -35,6 +43,93 @@ type MailboxActionStatus = {
   source: 'mailbox' | 'ui' | null;
 };
 
+function PersonaRailCard({
+  profile,
+  onRegenerate,
+  disabled,
+}: {
+  profile: GeneratedProfile;
+  onRegenerate: () => void;
+  disabled: boolean;
+}) {
+  const [showPassword, setShowPassword] = useState(false);
+  const { copied: pwCopied, flash: flashPw } = useCopiedFlash();
+  const addressSummary = [
+    profile.addressLine1,
+    [profile.city, profile.state].filter(Boolean).join(', '),
+    profile.postalCode,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  async function handleCopyPassword() {
+    if (!profile.password) return;
+    try {
+      await copyTextToClipboard(profile.password);
+      flashPw();
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
+  return (
+    <div className='rounded-lg border border-border-dim bg-void/70 p-3'>
+      <div className='flex items-center justify-between gap-2'>
+        <p className='text-[10px] font-semibold uppercase tracking-wider text-ink-muted'>
+          Session persona
+        </p>
+        <button
+          className='inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
+          disabled={disabled}
+          onClick={onRegenerate}
+          title='Roll a new persona'
+          type='button'
+        >
+          <Dices className='h-3 w-3' />
+          Roll new
+        </button>
+      </div>
+
+      <div className='mt-2 space-y-1 text-xs'>
+        <p className='font-medium text-ink'>{profile.fullName}</p>
+        <p className='font-mono text-[11px] text-ink-secondary tabular-nums'>
+          {profile.birthDateIso} · Age {profile.ageAtFill}
+        </p>
+        {addressSummary && (
+          <p className='text-[11px] leading-snug text-ink-muted'>{addressSummary}</p>
+        )}
+        {profile.password && (
+          <div className='mt-1.5 flex items-center gap-1 pt-1'>
+            <span className='min-w-0 flex-1 truncate rounded border border-border-dim bg-surface px-1.5 py-0.5 font-mono text-[11px] text-ink-secondary'>
+              {showPassword ? profile.password : '••••••••••••'}
+            </span>
+            <button
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              className='inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded border border-border-dim bg-surface text-ink-muted hover:text-ink'
+              onClick={() => setShowPassword((value) => !value)}
+              type='button'
+            >
+              {showPassword ? <EyeOff className='h-3 w-3' /> : <Eye className='h-3 w-3' />}
+            </button>
+            <button
+              aria-label='Copy password'
+              className={`inline-flex h-6 shrink-0 cursor-pointer items-center rounded border px-1.5 text-[10px] font-medium ${
+                pwCopied
+                  ? 'border-success-border bg-success-bg text-success'
+                  : 'border-border-dim bg-surface text-ink-secondary hover:text-ink'
+              }`}
+              onClick={() => void handleCopyPassword()}
+              type='button'
+            >
+              {pwCopied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function MessageDetail({
   snapshot,
   onBack,
@@ -51,8 +146,14 @@ function MessageDetail({
   ) => void;
   pendingMessageId: string | null;
 }) {
+  const [bodyMode, setBodyMode] = useState<'formatted' | 'plain'>('formatted');
   const isPendingDifferentMessage =
     pendingMessageId !== null && pendingMessageId !== snapshot.selectedMessageId;
+  const hasBothModes = Boolean(snapshot.selectedMessage?.html && snapshot.selectedMessage?.text);
+
+  useEffect(() => {
+    setBodyMode('formatted');
+  }, [snapshot.selectedMessageId]);
 
   if (!snapshot.selectedMessage || isPendingDifferentMessage) {
     return (
@@ -89,9 +190,37 @@ function MessageDetail({
             </h2>
             <p className='mt-1 break-words text-xs text-ink-secondary'>{message.from}</p>
           </div>
-          <span className='shrink-0 text-xs text-ink-muted tabular-nums'>
-            {formatTimestamp(message.createdAt)}
-          </span>
+          <div className='flex shrink-0 items-center gap-2.5'>
+            {hasBothModes && (
+              <div className='inline-flex rounded-md border border-border-dim bg-void p-0.5 text-[11px] font-medium'>
+                <button
+                  className={`cursor-pointer rounded px-2 py-0.5 transition-colors ${
+                    bodyMode === 'formatted'
+                      ? 'bg-surface-raised text-ink'
+                      : 'text-ink-muted hover:text-ink-secondary'
+                  }`}
+                  onClick={() => setBodyMode('formatted')}
+                  type='button'
+                >
+                  Formatted
+                </button>
+                <button
+                  className={`cursor-pointer rounded px-2 py-0.5 transition-colors ${
+                    bodyMode === 'plain'
+                      ? 'bg-surface-raised text-ink'
+                      : 'text-ink-muted hover:text-ink-secondary'
+                  }`}
+                  onClick={() => setBodyMode('plain')}
+                  type='button'
+                >
+                  Plain
+                </button>
+              </div>
+            )}
+            <span className='text-xs text-ink-muted tabular-nums'>
+              {formatTimestamp(message.createdAt)}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -105,7 +234,7 @@ function MessageDetail({
 
       <div className='min-h-0 flex-1 overflow-y-auto px-6 py-5 text-sm leading-7 text-ink-secondary'>
         <div className='max-w-[68ch]'>
-          <MailboxMessageBody message={message} onOpenLink={onOpenLink} />
+          <MailboxMessageBody message={message} mode={bodyMode} onOpenLink={onOpenLink} />
         </div>
       </div>
     </section>
@@ -114,6 +243,9 @@ function MessageDetail({
 
 export function MailboxPage() {
   const [snapshot, setSnapshot] = useState<MailboxSnapshot>(EMPTY_MAILBOX_SNAPSHOT);
+  const [sessionProfile, setSessionProfile] = useState<GeneratedProfile | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [inboxFilter, setInboxFilter] = useState<'all' | 'unread'>('all');
   const [isBusy, setIsBusy] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [pendingMessageId, setPendingMessageId] = useState<string | null>(null);
@@ -127,6 +259,7 @@ export function MailboxPage() {
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const { copied, flash } = useCopiedFlash();
   const snapshotRef = useRef(snapshot);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const mailboxUrl = getExtensionUrl('mailbox.html');
   const settingsUrl = getExtensionUrl('options.html');
@@ -134,6 +267,35 @@ export function MailboxPage() {
   useEffect(() => {
     snapshotRef.current = snapshot;
   }, [snapshot]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (!snapshot.address) {
+      setSessionProfile(null);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const address = snapshot.address;
+    void getStoredAutofillSettings()
+      .then((settings) => getOrCreateSessionProfile(settings, address))
+      .then((profile) => {
+        if (!cancelled) {
+          setSessionProfile(profile);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSessionProfile(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [snapshot.address]);
 
   useEffect(() => {
     function handleVisibilityChange() {
@@ -195,7 +357,7 @@ export function MailboxPage() {
     };
   }, [actionStatus]);
 
-  async function runCommand(command: MailboxCommand) {
+  const runCommand = useCallback(async (command: MailboxCommand) => {
     if (command.type === 'mailbox:open-message') {
       setPendingMessageId(command.messageId);
     }
@@ -238,9 +400,9 @@ export function MailboxPage() {
       }
       setIsBusy(false);
     }
-  }
+  }, []);
 
-  async function copyAddress() {
+  const copyAddress = useCallback(async () => {
     if (!snapshot.address) {
       return;
     }
@@ -256,7 +418,20 @@ export function MailboxPage() {
         source: 'ui',
       });
     }
-  }
+  }, [flash, snapshot.address]);
+
+  const handleRegeneratePersona = useCallback(async () => {
+    if (!snapshot.address) return;
+
+    try {
+      const settings = await getStoredAutofillSettings();
+      const next = await regenerateSessionProfile(settings, snapshot.address);
+      setSessionProfile(next);
+      setActionStatus({ tone: 'success', message: 'Generated new persona.', source: 'ui' });
+    } catch {
+      setActionStatus({ tone: 'error', message: 'Could not regenerate persona.', source: 'ui' });
+    }
+  }, [snapshot.address]);
 
   async function handleFillCode(
     code: string,
@@ -288,6 +463,117 @@ export function MailboxPage() {
       });
     }
   }
+
+  const filteredMessages = useMemo(() => {
+    const normalizedQuery = searchQuery.trim().toLowerCase();
+
+    return snapshot.messages.filter((message) => {
+      if (inboxFilter === 'unread' && message.seen) {
+        return false;
+      }
+
+      if (!normalizedQuery) {
+        return true;
+      }
+
+      return [message.subject, message.from, message.intro].some((value) =>
+        value.toLowerCase().includes(normalizedQuery),
+      );
+    });
+  }, [inboxFilter, searchQuery, snapshot.messages]);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (discardConfirmOpen || event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+
+      const target = event.target as HTMLElement | null;
+      const isTypingTarget = Boolean(
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable),
+      );
+
+      if (event.key === 'Escape') {
+        if (searchQuery) {
+          event.preventDefault();
+          setSearchQuery('');
+          searchInputRef.current?.blur();
+          return;
+        }
+        if (mobileDetailOpen) {
+          event.preventDefault();
+          setMobileDetailOpen(false);
+        }
+        return;
+      }
+
+      if (isTypingTarget) {
+        return;
+      }
+
+      if (event.key === '/' && snapshot.messages.length > 0) {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+
+      if (isBusy) {
+        return;
+      }
+
+      if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && filteredMessages.length > 0) {
+        event.preventDefault();
+        const currentIndex = filteredMessages.findIndex(
+          (item) => item.id === snapshot.selectedMessageId,
+        );
+        const delta = event.key === 'ArrowDown' ? 1 : -1;
+        const nextIndex =
+          currentIndex === -1
+            ? delta > 0
+              ? 0
+              : filteredMessages.length - 1
+            : (currentIndex + delta + filteredMessages.length) % filteredMessages.length;
+        const targetMessage = filteredMessages[nextIndex];
+        if (targetMessage) {
+          void runCommand({ type: 'mailbox:open-message', messageId: targetMessage.id });
+        }
+        return;
+      }
+
+      if (!snapshot.address) {
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+      if (key === 'c') {
+        event.preventDefault();
+        void copyAddress();
+      } else if (key === 'r') {
+        event.preventDefault();
+        void runCommand({ type: 'mailbox:refresh' });
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [
+    copyAddress,
+    discardConfirmOpen,
+    filteredMessages,
+    isBusy,
+    mobileDetailOpen,
+    runCommand,
+    searchQuery,
+    snapshot.address,
+    snapshot.messages.length,
+    snapshot.selectedMessageId,
+  ]);
 
   const bannerError =
     snapshot.error ?? (actionStatus.tone === 'error' ? actionStatus.message : null);
@@ -366,7 +652,7 @@ export function MailboxPage() {
       )}
 
       <div className='grid min-h-0 flex-1 lg:grid-cols-[260px_340px_minmax(0,1fr)]'>
-        <aside className='flex flex-col justify-between border-b border-border-dim bg-surface/50 p-4 lg:border-r lg:border-b-0'>
+        <aside className='flex flex-col justify-between overflow-y-auto border-b border-border-dim bg-surface/50 p-4 lg:border-r lg:border-b-0'>
           <div className='space-y-4'>
             {snapshot.address ? (
               <>
@@ -414,6 +700,14 @@ export function MailboxPage() {
                     Discard mailbox
                   </button>
                 </div>
+
+                {sessionProfile && (
+                  <PersonaRailCard
+                    disabled={isBusy}
+                    onRegenerate={() => void handleRegeneratePersona()}
+                    profile={sessionProfile}
+                  />
+                )}
               </>
             ) : (
               <div className='rounded-xl border border-border-dim bg-surface p-4'>
@@ -466,7 +760,7 @@ export function MailboxPage() {
               <Inbox className='h-3.5 w-3.5 text-accent' />
               <span className='text-xs font-semibold text-ink'>Inbox</span>
               <span className='rounded-full bg-surface-raised px-1.5 py-0.5 text-[10px] font-medium text-ink-secondary tabular-nums'>
-                {snapshot.messages.length}
+                {filteredMessages.length}
               </span>
             </div>
             {snapshot.address && (
@@ -475,7 +769,7 @@ export function MailboxPage() {
                 className='inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
                 disabled={isBusy}
                 onClick={() => void runCommand({ type: 'mailbox:refresh' })}
-                title='Refresh inbox'
+                title='Refresh inbox (r)'
                 type='button'
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
@@ -483,10 +777,62 @@ export function MailboxPage() {
             )}
           </div>
 
+          {snapshot.messages.length > 0 && (
+            <div className='flex shrink-0 items-center gap-2 border-b border-border-dim bg-surface/40 px-3 py-2'>
+              <div className='relative min-w-0 flex-1'>
+                <Search className='pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted' />
+                <input
+                  ref={searchInputRef}
+                  aria-label='Search messages'
+                  className='h-7 w-full rounded-md border border-border bg-void pl-8 pr-7 text-xs text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-accent'
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder='Search messages… (/)'
+                  type='text'
+                  value={searchQuery}
+                />
+                {searchQuery && (
+                  <button
+                    aria-label='Clear search'
+                    className='absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer rounded p-0.5 text-ink-muted hover:text-ink'
+                    onClick={() => setSearchQuery('')}
+                    type='button'
+                  >
+                    <X className='h-3 w-3' />
+                  </button>
+                )}
+              </div>
+
+              <div className='inline-flex shrink-0 rounded-md border border-border-dim bg-void p-0.5 text-[11px] font-medium'>
+                <button
+                  className={`cursor-pointer rounded px-2 py-0.5 transition-colors ${
+                    inboxFilter === 'all'
+                      ? 'bg-surface-raised text-ink'
+                      : 'text-ink-muted hover:text-ink-secondary'
+                  }`}
+                  onClick={() => setInboxFilter('all')}
+                  type='button'
+                >
+                  All
+                </button>
+                <button
+                  className={`cursor-pointer rounded px-2 py-0.5 transition-colors ${
+                    inboxFilter === 'unread'
+                      ? 'bg-surface-raised text-ink'
+                      : 'text-ink-muted hover:text-ink-secondary'
+                  }`}
+                  onClick={() => setInboxFilter('unread')}
+                  type='button'
+                >
+                  Unread
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className='min-h-0 flex-1 overflow-y-auto'>
-            {snapshot.messages.length > 0 ? (
+            {filteredMessages.length > 0 ? (
               <div className='divide-y divide-border-dim'>
-                {snapshot.messages.map((message) => {
+                {filteredMessages.map((message) => {
                   const isActive =
                     pendingMessageId === message.id || snapshot.selectedMessageId === message.id;
 
@@ -532,6 +878,21 @@ export function MailboxPage() {
                     </button>
                   );
                 })}
+              </div>
+            ) : snapshot.messages.length > 0 ? (
+              <div className='flex h-full min-h-[220px] flex-col items-center justify-center gap-2 px-6 text-center text-ink-muted'>
+                <Search className='h-5 w-5 opacity-40' />
+                <p className='text-xs font-medium text-ink-secondary'>No matching messages</p>
+                <button
+                  className='cursor-pointer text-xs font-medium text-accent hover:underline'
+                  onClick={() => {
+                    setSearchQuery('');
+                    setInboxFilter('all');
+                  }}
+                  type='button'
+                >
+                  Reset filters
+                </button>
               </div>
             ) : (
               <div className='flex h-full min-h-[260px] flex-col items-center justify-center gap-3 px-6 text-center text-ink-muted'>

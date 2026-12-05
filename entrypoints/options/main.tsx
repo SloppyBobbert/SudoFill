@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEventHandler, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -6,14 +6,18 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Dices,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
   Mail,
   RotateCcw,
   Save,
+  Search,
   Settings,
   Trash2,
+  X,
 } from 'lucide-react';
 
 import '../../src/styles.css';
@@ -30,6 +34,7 @@ import {
   getStoredAutofillUsageHistory,
   setStoredAutofillUsageHistory,
 } from '../../src/features/autofill/history';
+import { generateAutofillProfile } from '../../src/features/autofill/profile';
 import {
   getStoredAutofillSettings,
   isAutofillAgeRangeValid,
@@ -38,6 +43,7 @@ import {
 import type {
   AutofillSettings,
   AutofillUsageHistoryEntry,
+  GeneratedProfile,
 } from '../../src/features/autofill/types';
 import {
   copyTextToClipboard,
@@ -69,7 +75,9 @@ function OptionsApp() {
   const [savedSettings, setSavedSettings] = useState<AutofillSettings>(DEFAULT_AUTOFILL_SETTINGS);
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [hint, setHint] = useState('');
+  const [sampleSeed, setSampleSeed] = useState(0);
   const [usageHistory, setUsageHistory] = useState<AutofillUsageHistoryEntry[]>([]);
+  const [historySearchQuery, setHistorySearchQuery] = useState('');
   const [usageHistoryState, setUsageHistoryState] = useState<'idle' | 'loading' | 'error'>('idle');
   const [passwordAutofillConfirmOpen, setPasswordAutofillConfirmOpen] = useState(false);
   const [passwordHistoryConfirmOpen, setPasswordHistoryConfirmOpen] = useState(false);
@@ -78,21 +86,24 @@ function OptionsApp() {
   const mailboxUrl = getExtensionUrl('mailbox.html');
   const settingsUrl = getExtensionUrl('options.html');
 
-  function clearStatusTimeout() {
+  const clearStatusTimeout = useCallback(() => {
     if (statusTimeoutRef.current !== null) {
       window.clearTimeout(statusTimeoutRef.current);
       statusTimeoutRef.current = null;
     }
-  }
+  }, []);
 
-  function scheduleIdleStatus(delayMs: number) {
-    clearStatusTimeout();
-    statusTimeoutRef.current = window.setTimeout(() => {
-      setSaveState('idle');
-      setHint('');
-      statusTimeoutRef.current = null;
-    }, delayMs);
-  }
+  const scheduleIdleStatus = useCallback(
+    (delayMs: number) => {
+      clearStatusTimeout();
+      statusTimeoutRef.current = window.setTimeout(() => {
+        setSaveState('idle');
+        setHint('');
+        statusTimeoutRef.current = null;
+      }, delayMs);
+    },
+    [clearStatusTimeout],
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -118,7 +129,7 @@ function OptionsApp() {
       mounted = false;
       clearStatusTimeout();
     };
-  }, []);
+  }, [clearStatusTimeout]);
 
   useEffect(() => {
     let mounted = true;
@@ -159,33 +170,61 @@ function OptionsApp() {
   );
   const ageHasError = !canSave && Boolean(settings.ageMin || settings.ageMax);
 
-  async function persistSettings(
-    next: AutofillSettings,
-    successHint: string,
-    errorHint: string,
-    idleDelay: number,
-  ) {
-    if (saveState === 'saving') {
-      return;
+  const sampleProfile = useMemo<GeneratedProfile | null>(() => {
+    if (!canSave) {
+      return null;
     }
 
-    clearStatusTimeout();
-    setSaveState('saving');
-    setHint('');
+    void sampleSeed;
+    return generateAutofillProfile(settings, { email: 'preview@mail.tm' });
+  }, [canSave, sampleSeed, settings]);
 
-    try {
-      await setStoredAutofillSettings(next);
-      setSavedSettings(next);
-      setSaveState('saved');
-      setHint(successHint);
-      scheduleIdleStatus(idleDelay);
-    } catch {
-      setSaveState('error');
-      setHint(errorHint);
+  const filteredUsageHistory = useMemo(() => {
+    const query = historySearchQuery.trim().toLowerCase();
+    if (!query) {
+      return usageHistory;
     }
-  }
 
-  async function saveSettings() {
+    return usageHistory.filter((entry) =>
+      [
+        entry.siteHostname,
+        entry.siteUrl,
+        entry.email,
+        entry.username,
+        entry.firstName,
+        entry.lastName,
+        entry.fullName,
+        entry.city,
+        entry.state,
+      ].some((field) => field.toLowerCase().includes(query)),
+    );
+  }, [historySearchQuery, usageHistory]);
+
+  const persistSettings = useCallback(
+    async (next: AutofillSettings, successHint: string, errorHint: string, idleDelay: number) => {
+      if (saveState === 'saving') {
+        return;
+      }
+
+      clearStatusTimeout();
+      setSaveState('saving');
+      setHint('');
+
+      try {
+        await setStoredAutofillSettings(next);
+        setSavedSettings(next);
+        setSaveState('saved');
+        setHint(successHint);
+        scheduleIdleStatus(idleDelay);
+      } catch {
+        setSaveState('error');
+        setHint(errorHint);
+      }
+    },
+    [clearStatusTimeout, saveState, scheduleIdleStatus],
+  );
+
+  const saveSettings = useCallback(async () => {
     if (!canSave) {
       setSaveState('error');
       setHint('Check the age range before saving.');
@@ -193,7 +232,23 @@ function OptionsApp() {
     }
 
     await persistSettings(settings, 'Saved to browser storage.', 'Could not save settings.', 2000);
-  }
+  }, [canSave, persistSettings, settings]);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        if (isDirty && canSave && saveState !== 'saving') {
+          void saveSettings();
+        }
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [canSave, isDirty, saveSettings, saveState]);
 
   async function resetSettings() {
     const previousSettings = settings;
@@ -255,6 +310,22 @@ function OptionsApp() {
       setSaveState('error');
       setHint('Could not delete that history entry.');
     }
+  }
+
+  function exportUsageHistoryJson() {
+    if (usageHistory.length === 0) {
+      return;
+    }
+
+    const blob = new Blob([JSON.stringify(usageHistory, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `sudofill-history-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   }
 
   function handlePasswordAutofillToggle(next: boolean) {
@@ -417,6 +488,52 @@ function OptionsApp() {
                 ))}
               </SelectField>
             </SettingRow>
+
+            {sampleProfile && (
+              <div className='bg-void/50 px-5 py-4'>
+                <div className='flex flex-wrap items-center justify-between gap-2'>
+                  <p className='text-[11px] font-semibold uppercase tracking-wider text-ink-muted'>
+                    Live sample preview
+                  </p>
+                  <button
+                    className='inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface-raised px-2.5 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink'
+                    onClick={() => setSampleSeed((value) => value + 1)}
+                    type='button'
+                  >
+                    <Dices className='h-3 w-3' />
+                    Roll sample
+                  </button>
+                </div>
+
+                <div className='mt-2.5 grid gap-2 text-xs sm:grid-cols-2'>
+                  <div className='rounded-lg border border-border-dim bg-surface px-3 py-2'>
+                    <span className='text-[10px] font-medium uppercase tracking-wider text-ink-muted'>
+                      Identity
+                    </span>
+                    <p className='mt-0.5 font-medium text-ink'>{sampleProfile.fullName}</p>
+                    <p className='mt-0.5 font-mono text-[11px] text-ink-secondary tabular-nums'>
+                      {sampleProfile.birthDateIso} · Age {sampleProfile.ageAtFill} ·{' '}
+                      {sampleProfile.sex}
+                    </p>
+                  </div>
+                  <div className='rounded-lg border border-border-dim bg-surface px-3 py-2'>
+                    <span className='text-[10px] font-medium uppercase tracking-wider text-ink-muted'>
+                      Address &amp; password
+                    </span>
+                    <p className='mt-0.5 text-ink-secondary'>
+                      {settings.generateAddress
+                        ? `${sampleProfile.addressLine1}, ${sampleProfile.city}, ${sampleProfile.state} ${sampleProfile.postalCode}`
+                        : 'Address generation disabled'}
+                    </p>
+                    {settings.enablePasswordAutofill && (
+                      <p className='mt-0.5 truncate font-mono text-[11px] text-ink-muted'>
+                        Password: {sampleProfile.password}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </section>
 
@@ -545,19 +662,55 @@ function OptionsApp() {
               </div>
 
               <div className='px-5 py-4'>
-                <div className='mb-3 flex flex-wrap items-center justify-between gap-2'>
+                <div className='mb-3 flex flex-wrap items-center justify-between gap-2.5'>
                   <span className='text-xs font-medium text-ink-secondary tabular-nums'>
-                    {usageHistory.length} saved {usageHistory.length === 1 ? 'entry' : 'entries'}
+                    {filteredUsageHistory.length}
+                    {historySearchQuery ? ` of ${usageHistory.length}` : ''} saved{' '}
+                    {usageHistory.length === 1 ? 'entry' : 'entries'}
                   </span>
-                  <button
-                    className='inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface-raised px-2.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-danger-border hover:bg-danger-bg hover:text-danger disabled:cursor-not-allowed disabled:opacity-40'
-                    disabled={usageHistory.length === 0 || saveState === 'saving'}
-                    onClick={() => setClearHistoryConfirmOpen(true)}
-                    type='button'
-                  >
-                    <Trash2 className='h-3.5 w-3.5' />
-                    Clear all
-                  </button>
+                  <div className='flex flex-wrap items-center gap-2'>
+                    {usageHistory.length > 0 && (
+                      <div className='relative'>
+                        <Search className='pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted' />
+                        <input
+                          aria-label='Filter usage history'
+                          className='h-8 w-52 rounded-lg border border-border bg-void pl-8 pr-7 text-xs text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-accent'
+                          onChange={(event) => setHistorySearchQuery(event.target.value)}
+                          placeholder='Filter by site, email, name…'
+                          type='text'
+                          value={historySearchQuery}
+                        />
+                        {historySearchQuery && (
+                          <button
+                            aria-label='Clear history filter'
+                            className='absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer text-ink-muted hover:text-ink'
+                            onClick={() => setHistorySearchQuery('')}
+                            type='button'
+                          >
+                            <X className='h-3 w-3' />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    <button
+                      className='inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface-raised px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
+                      disabled={usageHistory.length === 0}
+                      onClick={exportUsageHistoryJson}
+                      type='button'
+                    >
+                      <Download className='h-3.5 w-3.5' />
+                      Export JSON
+                    </button>
+                    <button
+                      className='inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface-raised px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-danger-border hover:bg-danger-bg hover:text-danger disabled:cursor-not-allowed disabled:opacity-40'
+                      disabled={usageHistory.length === 0 || saveState === 'saving'}
+                      onClick={() => setClearHistoryConfirmOpen(true)}
+                      type='button'
+                    >
+                      <Trash2 className='h-3.5 w-3.5' />
+                      Clear all
+                    </button>
+                  </div>
                 </div>
 
                 {usageHistoryState === 'loading' ? (
@@ -572,9 +725,13 @@ function OptionsApp() {
                   <div className='rounded-lg border border-dashed border-border-dim bg-void/50 px-4 py-8 text-center text-xs text-ink-muted'>
                     No saved history entries yet.
                   </div>
+                ) : filteredUsageHistory.length === 0 ? (
+                  <div className='rounded-lg border border-dashed border-border-dim bg-void/50 px-4 py-8 text-center text-xs text-ink-muted'>
+                    No history entries match &ldquo;{historySearchQuery}&rdquo;.
+                  </div>
                 ) : (
                   <div className='divide-y divide-border-dim overflow-hidden rounded-lg border border-border-dim bg-void/60'>
-                    {usageHistory.map((entry) => (
+                    {filteredUsageHistory.map((entry) => (
                       <HistoryEntryRow
                         key={entry.id}
                         disabled={saveState === 'saving'}
@@ -598,7 +755,7 @@ function OptionsApp() {
             ) : saveState === 'saved' && hint ? (
               <span className='font-medium text-success'>{hint}</span>
             ) : isDirty ? (
-              <span className='font-medium text-warning'>Unsaved changes</span>
+              <span className='font-medium text-warning'>Unsaved changes (Ctrl/Cmd+S)</span>
             ) : (
               <span className='text-ink-muted'>All changes saved</span>
             )}

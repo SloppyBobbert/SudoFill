@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  formatFilledFieldLabels,
   getAutofillErrorMessage,
   getInvalidAutofillResponseMessage,
   getAutofillResponseMessage,
@@ -104,5 +105,11 @@ describe('popup autofill error helpers', () => {
     expect(getAutofillResponseMessage({ ok: true, filledCount: 3, fields: ['email'] })).toBe(
       'Filled 3 fields.',
     );
+  });
+
+  it('formats filled field keys into human-readable labels', () => {
+    expect(
+      formatFilledFieldLabels(['email', 'firstName', 'lastName', 'birthDateIso', 'email']),
+    ).toEqual(['Email', 'First name', 'Last name', 'Date of birth']);
   });
 });

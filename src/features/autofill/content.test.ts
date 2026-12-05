@@ -990,4 +990,66 @@ describe('content autofill targeting', () => {
       'ada@example.com',
     );
   });
+
+  it('fills inputs hosted inside open shadow roots', async () => {
+    document.body.innerHTML = `
+      <form id="signup" aria-label="Create account">
+        <div id="shadow-host"></div>
+        <label>Password <input type="password" name="password" /></label>
+        <button type="submit">Create account</button>
+      </form>
+    `;
+
+    const host = document.getElementById('shadow-host')!;
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+      <label>First name <input name="firstName" /></label>
+      <label>Last name <input name="lastName" /></label>
+      <label>Work contact <input type="email" placeholder="you@domain.com" /></label>
+    `;
+
+    const result = await fillProfile(profile, document);
+
+    expect(result.ok).toBe(true);
+    expect((shadow.querySelector('[name="firstName"]') as HTMLInputElement).value).toBe('Ada');
+    expect((shadow.querySelector('[name="lastName"]') as HTMLInputElement).value).toBe('Lovelace');
+    expect((shadow.querySelector('input[type="email"]') as HTMLInputElement).value).toBe(
+      'ada@example.com',
+    );
+  });
+
+  it('fills unpadded day and short sex select options', async () => {
+    const singleDigitProfile = {
+      ...profile,
+      birthDay: '05',
+      birthDateIso: '1990-01-05',
+    };
+
+    document.body.innerHTML = `
+      <form id="signup" aria-label="Create account">
+        <label>Email <input name="email" /></label>
+        <div aria-label="Date of birth">
+          <select name="day">
+            <option value="">Day</option>
+            <option value="5">5</option>
+          </select>
+        </div>
+        <label>
+          Gender
+          <select name="gender">
+            <option value="">Select</option>
+            <option value="F">Female</option>
+            <option value="M">Male</option>
+          </select>
+        </label>
+        <button type="submit">Create account</button>
+      </form>
+    `;
+
+    const result = await fillProfile(singleDigitProfile, document);
+
+    expect(result.ok).toBe(true);
+    expect((document.querySelector('[name="day"]') as HTMLSelectElement).value).toBe('5');
+    expect((document.querySelector('[name="gender"]') as HTMLSelectElement).value).toBe('F');
+  });
 });

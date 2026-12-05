@@ -9,6 +9,7 @@ export type AutofillFieldMatch = {
 
 export type AutofillMatchOptions = {
   allowPassword?: boolean;
+  inputType?: string;
 };
 
 export type DobFieldContext = {
@@ -95,6 +96,26 @@ function birthMonthValues(profile: GeneratedProfile) {
   ].filter((value): value is string => Boolean(value));
 }
 
+function birthDayValues(profile: GeneratedProfile) {
+  if (!profile.birthDay) {
+    return [];
+  }
+
+  return [...new Set([profile.birthDay, String(Number(profile.birthDay))].filter(Boolean))];
+}
+
+function sexValues(sex: GeneratedProfile['sex']) {
+  switch (sex) {
+    case 'female':
+      return ['female', 'f', 'woman'];
+    case 'male':
+      return ['male', 'm', 'man'];
+    case 'nonbinary':
+      return ['nonbinary', 'non-binary', 'non binary', 'nb', 'other'];
+    default:
+      return ['prefer not to say', 'unspecified', 'other', 'decline'];
+  }
+}
 function countryValues(profile: GeneratedProfile) {
   if (!profile.country && !profile.countryName) {
     return [];
@@ -219,7 +240,7 @@ function resolveDobMatch(
   }
 
   if (isSplitDob && hasDobPartToken(normalizedKey, 'day')) {
-    return { field: 'birthDay', values: [profile.birthDay] };
+    return { field: 'birthDay', values: birthDayValues(profile) };
   }
 
   if (isSplitDob && hasDobPartToken(normalizedKey, 'year')) {
@@ -356,7 +377,9 @@ export function resolveAutofillMatch(
   const dobMatch = resolveDobMatch(normalizedKey, profile);
   if (dobMatch) return dobMatch;
 
-  if (hasAnyToken(normalizedKey, ['sex', 'gender'])) return { field: 'sex', values: [profile.sex] };
+  if (hasAnyToken(normalizedKey, ['sex', 'gender'])) {
+    return { field: 'sex', values: sexValues(profile.sex) };
+  }
 
   if (allowPassword && hasAnyToken(normalizedKey, ['password', 'passcode', 'pass phrase'])) {
     if (isUnsafePasswordField) {
@@ -370,7 +393,16 @@ export function resolveAutofillMatch(
     return { field: 'fullName', values: [profile.fullName] };
   }
 
-  return resolveFuzzyFallback(normalizedKey, profile);
+  const fuzzyMatch = resolveFuzzyFallback(normalizedKey, profile);
+  if (fuzzyMatch) {
+    return fuzzyMatch;
+  }
+
+  if (options.inputType === 'email' && !isGuardrailedLabel(normalizedKey)) {
+    return { field: 'email', values: [profile.email] };
+  }
+
+  return null;
 }
 
 function monthName(month: string) {

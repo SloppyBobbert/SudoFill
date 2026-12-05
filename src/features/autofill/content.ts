@@ -270,8 +270,31 @@ export function isVisibleFillableElement(element: FillableElement, doc = documen
   return element.getClientRects().length > 0 || style.position === 'fixed';
 }
 
+function queryFillableElementsDeep(root: Document | ShadowRoot | Element): FillableElement[] {
+  const results: FillableElement[] = [];
+
+  const visit = (node: Document | ShadowRoot | Element) => {
+    const children = 'children' in node ? node.children : [];
+
+    for (const child of children) {
+      if (child.matches(FILLABLE_SELECTOR) && isFillableElement(child)) {
+        results.push(child);
+      }
+
+      if (child.shadowRoot) {
+        visit(child.shadowRoot);
+      }
+
+      visit(child);
+    }
+  };
+
+  visit(root);
+  return results;
+}
+
 function queryFillableElements(doc: Document) {
-  return [...doc.querySelectorAll(FILLABLE_SELECTOR)].filter(isFillableElement);
+  return queryFillableElementsDeep(doc);
 }
 
 function getVisibleEditableFillableElements(doc: Document) {
@@ -316,7 +339,10 @@ function getFieldMatch(element: FillableElement, profile: GeneratedProfile, allo
   }
   if (hasExistingUserValue(element)) return null;
 
-  const match = resolveAutofillMatch(buildFieldKey(element), profile, { allowPassword });
+  const match = resolveAutofillMatch(buildFieldKey(element), profile, {
+    allowPassword,
+    inputType: element instanceof HTMLInputElement ? element.type.toLowerCase() : undefined,
+  });
   return match?.values.some(Boolean) ? match : null;
 }
 
@@ -399,6 +425,63 @@ function getValueSetter(element: FillableElement) {
   return null;
 }
 
+type HighlightRestoreEntry = {
+  boxShadow: string;
+  transition: string;
+  timerId: ReturnType<typeof setTimeout>;
+};
+
+const highlightRestoreMap = new WeakMap<HTMLElement, HighlightRestoreEntry>();
+
+function highlightFilledElement(element: FillableElement) {
+  if (
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+  ) {
+    return;
+  }
+
+  const existing = highlightRestoreMap.get(element);
+  if (existing) {
+    clearTimeout(existing.timerId);
+  }
+
+  const originalBoxShadow = existing ? existing.boxShadow : element.style.boxShadow;
+  const originalTransition = existing ? existing.transition : element.style.transition;
+
+  element.style.transition = originalTransition
+    ? `${originalTransition}, box-shadow 180ms ease`
+    : 'box-shadow 180ms ease';
+  element.style.boxShadow = '0 0 0 2px rgba(229, 72, 77, 0.55)';
+
+  const timerId = setTimeout(() => {
+    element.style.boxShadow = originalBoxShadow;
+    element.style.transition = originalTransition;
+    highlightRestoreMap.delete(element);
+  }, 1200);
+
+  highlightRestoreMap.set(element, {
+    boxShadow: originalBoxShadow,
+    transition: originalTransition,
+    timerId,
+  });
+}
+
+function dispatchFillEvents(element: FillableElement, value: string, isTextInput: boolean) {
+  const inputEvent =
+    isTextInput && typeof InputEvent === 'function'
+      ? new InputEvent('input', {
+          bubbles: true,
+          composed: true,
+          inputType: 'insertText',
+          data: value,
+        })
+      : new Event('input', { bubbles: true, composed: true });
+
+  element.dispatchEvent(inputEvent);
+  element.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+}
+
 function assignValue(element: FillableElement, values: string[]) {
   if (element instanceof HTMLSelectElement) {
     const matchingOption = values
@@ -423,8 +506,7 @@ function assignValue(element: FillableElement, values: string[]) {
       }
 
       element.value = option.value;
-      element.dispatchEvent(new Event('input', { bubbles: true }));
-      element.dispatchEvent(new Event('change', { bubbles: true }));
+      dispatchFillEvents(element, option.value, false);
       return true;
     }
 
@@ -436,9 +518,9 @@ function assignValue(element: FillableElement, values: string[]) {
     return false;
   }
 
-  setter.call(element, values[0] ?? '');
-  element.dispatchEvent(new Event('input', { bubbles: true }));
-  element.dispatchEvent(new Event('change', { bubbles: true }));
+  const nextValue = values[0] ?? '';
+  setter.call(element, nextValue);
+  dispatchFillEvents(element, nextValue, true);
   return true;
 }
 
@@ -515,14 +597,35 @@ function getSubmitControlText(root: HTMLElement | null) {
 }
 
 function countContainedFillables(root: HTMLElement) {
-  return root.querySelectorAll('input, select, textarea').length;
+  return queryFillableElementsDeep(root).length;
+}
+
+function getParentHostOrElement(node: HTMLElement): HTMLElement | null {
+  if (node.parentElement) {
+    return node.parentElement;
+  }
+
+  const root = node.getRootNode();
+  if (
+    typeof ShadowRoot !== 'undefined' &&
+    root instanceof ShadowRoot &&
+    root.host instanceof HTMLElement
+  ) {
+    return root.host;
+  }
+
+  return null;
 }
 
 function getScopeRoot(element: HTMLElement) {
   let fallbackRoot: HTMLElement | null = null;
   const ownerBody = element.ownerDocument?.body ?? document.body;
 
-  for (let current = element.parentElement; current; current = current.parentElement) {
+  for (
+    let current = getParentHostOrElement(element);
+    current;
+    current = getParentHostOrElement(current)
+  ) {
     if (current === ownerBody) break;
 
     const text = getScopeText(current);
@@ -688,9 +791,23 @@ function buildTargetScopes(visibleElements: FillableElement[]) {
   return [...scopes.entries()].map(([root, elements]) => ({ root, elements }));
 }
 
+function containsElementDeep(root: HTMLElement, element: HTMLElement) {
+  for (
+    let current: HTMLElement | null = element;
+    current;
+    current = getParentHostOrElement(current)
+  ) {
+    if (current === root) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function isElementInTargetScope(element: FillableElement, targetRoot: HTMLElement | null) {
   if (targetRoot) {
-    return element.form === targetRoot || targetRoot.contains(element);
+    return element.form === targetRoot || containsElementDeep(targetRoot, element);
   }
 
   return element.form === null && getScopeRoot(element) === null;
@@ -791,6 +908,7 @@ export async function fillProfile(
       );
       if (!didFill) continue;
 
+      highlightFilledElement(element);
       filledCount += 1;
       filledFields.add(match.field);
       didFillAny = true;

@@ -108,6 +108,30 @@ export function getAutofillErrorMessage(
   return DEFAULT_AUTOFILL_ERROR;
 }
 
+const FILLED_FIELD_LABELS: Record<string, string> = {
+  email: 'Email',
+  firstName: 'First name',
+  lastName: 'Last name',
+  fullName: 'Full name',
+  businessName: 'Business name',
+  password: 'Password',
+  sex: 'Sex',
+  birthDateIso: 'Date of birth',
+  birthDay: 'Birth day',
+  birthMonth: 'Birth month',
+  birthYear: 'Birth year',
+  addressLine1: 'Street',
+  addressLine2: 'Apt / Suite',
+  city: 'City',
+  state: 'State',
+  country: 'Country',
+  postalCode: 'Postal code',
+};
+
+export function formatFilledFieldLabels(fields: string[]): string[] {
+  return [...new Set(fields.map((field) => FILLED_FIELD_LABELS[field] ?? field).filter(Boolean))];
+}
+
 export function getAutofillResponseMessage(response: AutofillContentResponse) {
   if (response.ok) {
     return `Filled ${response.filledCount} field${response.filledCount === 1 ? '' : 's'}.`;

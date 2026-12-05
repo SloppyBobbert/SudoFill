@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { getAddressSampleForState } from './address-data';
+import { getAddressSamplesForState } from './address-data';
 import { DEFAULT_AUTOFILL_SETTINGS } from './constants';
 import { generateAutofillProfile } from './profile';
 
@@ -84,8 +84,10 @@ describe('generateAutofillProfile', () => {
 
     expect(profile.state).toBe('CA');
     expect(profile.stateName).toBe('California');
-    expect(profile.city).toBe(getAddressSampleForState('CA')?.city);
-    expect(profile.postalCode).toBe(getAddressSampleForState('CA')?.postalCode);
+    expect(getAddressSamplesForState('CA')).toContainEqual({
+      city: profile.city,
+      postalCode: profile.postalCode,
+    });
   });
 
   it('keeps ISO and split DOB fields on the same date basis', () => {

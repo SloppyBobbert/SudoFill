@@ -242,4 +242,33 @@ describe('resolveAutofillMatch', () => {
       }),
     ).toEqual(['1990-01-15', '01/15/1990', '1/15/1990']);
   });
+
+  it('offers unpadded birth day and common sex option aliases', () => {
+    const singleDigitProfile = {
+      ...profile,
+      birthDay: '05',
+    };
+
+    expect(resolveAutofillMatch('birth day', singleDigitProfile)?.values).toEqual(['05', '5']);
+    expect(resolveAutofillMatch('gender', profile)?.values).toEqual(['female', 'f', 'woman']);
+    expect(resolveAutofillMatch('sex', { ...profile, sex: 'male' })?.values).toEqual([
+      'male',
+      'm',
+      'man',
+    ]);
+    expect(resolveAutofillMatch('sex', { ...profile, sex: 'nonbinary' })?.values).toEqual([
+      'nonbinary',
+      'non-binary',
+      'non binary',
+      'nb',
+      'other',
+    ]);
+  });
+
+  it('falls back to email for type=email inputs with minimal labels unless guardrailed', () => {
+    expect(resolveAutofillMatch('you@domain.com', profile, { inputType: 'email' })?.field).toBe(
+      'email',
+    );
+    expect(resolveAutofillMatch('username', profile, { inputType: 'email' })).toBeNull();
+  });
 });

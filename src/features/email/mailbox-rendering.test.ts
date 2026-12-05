@@ -116,4 +116,25 @@ describe('mailbox rendering', () => {
     expect(markup).toContain('Plain fallback');
     expect(markup).not.toContain('script');
   });
+
+  it('strips dark-mode-breaking inline colors, widths, and tracking images', () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        'div',
+        null,
+        renderSanitizedHtml(
+          '<div style="color:#000000; background-color:#ffffff; min-width:600px; text-align:center"><img src="https://tracker.example.com/pixel.png" /><svg></svg><p>Readable text</p></div>',
+          () => {},
+        ),
+      ),
+    );
+
+    expect(markup).toContain('Readable text');
+    expect(markup).toContain('text-align:center');
+    expect(markup).not.toContain('color:#000000');
+    expect(markup).not.toContain('background-color:#ffffff');
+    expect(markup).not.toContain('min-width:600px');
+    expect(markup).not.toContain('<img');
+    expect(markup).not.toContain('<svg');
+  });
 });

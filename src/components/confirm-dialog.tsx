@@ -108,7 +108,7 @@ export function ConfirmDialog({
   return (
     <div
       aria-hidden='false'
-      className='fixed inset-0 z-50 bg-black/60 px-4 py-6 backdrop-blur-[2px]'
+      className='fixed inset-0 z-50 bg-black/70 px-4 py-6 backdrop-blur-[2px]'
       onClick={onCancel}
     >
       <div className='flex min-h-full items-center justify-center'>
@@ -116,24 +116,24 @@ export function ConfirmDialog({
           aria-describedby={descriptionId}
           aria-labelledby={titleId}
           aria-modal='true'
-          className='w-full max-w-md overflow-hidden rounded-2xl border border-border bg-surface shadow-[0_24px_80px_rgba(0,0,0,0.4)]'
+          className='animate-fade-in w-full max-w-md overflow-hidden rounded-xl border border-border bg-surface shadow-[0_24px_64px_rgba(0,0,0,0.6)]'
           onClick={(event) => event.stopPropagation()}
           ref={dialogRef}
           role='dialog'
           tabIndex={-1}
         >
-          <div className='border-b border-border-dim bg-[linear-gradient(135deg,rgba(239,75,75,0.14),transparent_55%)] px-5 py-4'>
-            <p id={titleId} className='text-base font-semibold text-ink'>
+          <div className='border-b border-border-dim px-5 py-4'>
+            <p id={titleId} className='text-sm font-semibold text-ink'>
               {title}
             </p>
-            <p id={descriptionId} className='mt-2 text-sm leading-relaxed text-ink-secondary'>
+            <p id={descriptionId} className='mt-1.5 text-xs leading-relaxed text-ink-secondary'>
               {description}
             </p>
           </div>
 
-          <div className='flex flex-col-reverse gap-2 px-5 py-4 sm:flex-row sm:justify-end'>
+          <div className='flex flex-col-reverse gap-2 bg-surface-raised/60 px-5 py-3 sm:flex-row sm:justify-end'>
             <button
-              className='inline-flex cursor-pointer items-center justify-center rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-ink-secondary transition-colors hover:border-accent/40 hover:text-ink'
+              className='inline-flex cursor-pointer items-center justify-center rounded-lg border border-border bg-surface-raised px-3.5 py-2 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
               onClick={onCancel}
               ref={cancelButtonRef}
               type='button'
@@ -141,9 +141,9 @@ export function ConfirmDialog({
               {cancelLabel}
             </button>
             <button
-              className={`inline-flex cursor-pointer items-center justify-center rounded-lg px-3 py-2 text-sm font-semibold text-white transition-colors ${
+              className={`inline-flex cursor-pointer items-center justify-center rounded-lg px-3.5 py-2 text-xs font-semibold text-white transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
                 confirmTone === 'danger'
-                  ? 'bg-danger hover:bg-danger/90'
+                  ? 'bg-accent hover:bg-accent-hover'
                   : 'bg-accent hover:bg-accent-hover'
               }`}
               onClick={onConfirm}

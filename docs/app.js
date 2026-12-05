@@ -1,4 +1,4 @@
-/* global DOMParser, Headers, URL, crypto, document, fetch, localStorage, navigator, window */
+/* global DOMParser, HTMLElement, Headers, URL, crypto, document, fetch, localStorage, navigator, window */
 
 (() => {
   const API_BASE_URL = 'https://api.mail.tm';

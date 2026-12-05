@@ -161,4 +161,40 @@ describe('verification code fill', () => {
     expect(fillVerificationCode('123456')).toBe(true);
     expect((document.getElementById('code-box') as HTMLInputElement).value).toBe('123456');
   });
+
+  it('strips hyphens when filling hyphenated codes into segmented OTP boxes', () => {
+    document.body.innerHTML = `
+      <fieldset>
+        <legend>Enter security code</legend>
+        <div class="otp-grid">
+          <input id="c1" type="text" maxlength="1" />
+          <input id="c2" type="text" maxlength="1" />
+          <input id="c3" type="text" maxlength="1" />
+          <input id="c4" type="text" maxlength="1" />
+          <input id="c5" type="text" maxlength="1" />
+          <input id="c6" type="text" maxlength="1" />
+        </div>
+      </fieldset>
+    `;
+
+    expect(fillVerificationCode('NBW-VOW')).toBe(true);
+    expect(
+      ['c1', 'c2', 'c3', 'c4', 'c5', 'c6']
+        .map((id) => (document.getElementById(id) as HTMLInputElement).value)
+        .join(''),
+    ).toBe('NBWVOW');
+  });
+
+  it('fills OTP inputs hosted inside open shadow roots', () => {
+    document.body.innerHTML = `<div id="otp-host"></div>`;
+    const host = document.getElementById('otp-host')!;
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+      <label for="shadow-otp">Verification code</label>
+      <input id="shadow-otp" type="text" autocomplete="one-time-code" />
+    `;
+
+    expect(fillVerificationCode('654321')).toBe(true);
+    expect((shadow.getElementById('shadow-otp') as HTMLInputElement).value).toBe('654321');
+  });
 });

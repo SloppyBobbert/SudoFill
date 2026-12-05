@@ -123,9 +123,11 @@ type GroupedVerificationFillResult = 'filled' | 'not-applicable' | 'refused';
 function getGroupedVerificationInputs(
   target: HTMLInputElement | HTMLTextAreaElement,
 ): HTMLInputElement[] {
-  const group =
+  const rootNode = target.getRootNode();
+  const group: Element | ShadowRoot | null =
     target.closest('fieldset, [role="group"]') ??
-    target.parentElement?.closest('div, label, section, form');
+    target.parentElement?.closest('div, label, section, form') ??
+    (typeof ShadowRoot !== 'undefined' && rootNode instanceof ShadowRoot ? rootNode : null);
 
   if (!group) return [];
 
@@ -145,6 +147,24 @@ function getGroupedVerificationInputs(
   );
 }
 
+function dispatchVerificationInputEvents(
+  element: HTMLInputElement | HTMLTextAreaElement,
+  value: string,
+) {
+  const inputEvent =
+    typeof InputEvent === 'function'
+      ? new InputEvent('input', {
+          bubbles: true,
+          composed: true,
+          inputType: 'insertText',
+          data: value,
+        })
+      : new Event('input', { bubbles: true, composed: true });
+
+  element.dispatchEvent(inputEvent);
+  element.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+}
+
 function fillGroupedVerificationCode(
   code: string,
   target: HTMLInputElement | HTMLTextAreaElement,
@@ -152,8 +172,15 @@ function fillGroupedVerificationCode(
   if (code.length < 2 || !(target instanceof HTMLInputElement)) return 'not-applicable';
 
   const groupedInputs = getGroupedVerificationInputs(target);
+  const compactCode = code.replace(/[\s-]+/g, '');
+  const effectiveCode =
+    groupedInputs.length === code.length
+      ? code
+      : compactCode.length >= 2 && groupedInputs.length === compactCode.length
+        ? compactCode
+        : null;
 
-  if (groupedInputs.length !== code.length || !groupedInputs.includes(target)) {
+  if (!effectiveCode || !groupedInputs.includes(target)) {
     return 'not-applicable';
   }
 
@@ -164,7 +191,7 @@ function fillGroupedVerificationCode(
   }
 
   for (const [index, value] of existingValues.entries()) {
-    if (value && value !== code[index]) {
+    if (value && value !== effectiveCode[index]) {
       return 'refused';
     }
   }
@@ -176,9 +203,9 @@ function fillGroupedVerificationCode(
 
     const setter = getValueSetter(input);
     if (!setter) return;
-    setter.call(input, code[index]);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
+    const char = effectiveCode[index] ?? '';
+    setter.call(input, char);
+    dispatchVerificationInputEvents(input, char);
   });
 
   return 'filled';
@@ -213,13 +240,48 @@ export function scoreVerificationCodeField(element: HTMLInputElement | HTMLTextA
   return score;
 }
 
+function queryCodeInputsDeep(
+  root: Document | ShadowRoot | Element,
+): Array<HTMLInputElement | HTMLTextAreaElement> {
+  const results: Array<HTMLInputElement | HTMLTextAreaElement> = [];
+
+  const visit = (node: Document | ShadowRoot | Element) => {
+    const children = 'children' in node ? node.children : [];
+
+    for (const child of children) {
+      if (child instanceof HTMLInputElement || child instanceof HTMLTextAreaElement) {
+        results.push(child);
+      }
+
+      if (child.shadowRoot) {
+        visit(child.shadowRoot);
+      }
+
+      visit(child);
+    }
+  };
+
+  visit(root);
+  return results;
+}
+
+function getDeepActiveElement(doc: Document): Element | null {
+  let active = doc.activeElement;
+
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+
+  return active;
+}
+
 export function fillVerificationCode(code: string, doc: Document = document) {
-  const activeElement = doc.activeElement;
+  const activeElement = getDeepActiveElement(doc);
   const candidates = [
     activeElement instanceof HTMLInputElement || activeElement instanceof HTMLTextAreaElement
       ? activeElement
       : null,
-    ...doc.querySelectorAll('input, textarea'),
+    ...queryCodeInputsDeep(doc),
   ].filter(Boolean) as Array<HTMLInputElement | HTMLTextAreaElement>;
 
   const target =
@@ -246,7 +308,6 @@ export function fillVerificationCode(code: string, doc: Document = document) {
 
   target.focus();
   valueSetter.call(target, code);
-  target.dispatchEvent(new Event('input', { bubbles: true }));
-  target.dispatchEvent(new Event('change', { bubbles: true }));
+  dispatchVerificationInputEvents(target, code);
   return true;
 }

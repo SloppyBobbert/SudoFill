@@ -249,4 +249,32 @@ describe('verification extractor', () => {
       autofillLabel: 'Fill into active page',
     });
   });
+
+  it('extracts standalone codes on the line after a verification cue', () => {
+    const numericDetails = extractMailboxVerificationDetails({
+      subject: 'Confirm your signup',
+      text: 'Your verification code is:\n482913\n\nEnter it within 10 minutes.',
+      html: '',
+    });
+
+    expect(numericDetails.bestCode?.code).toBe('482913');
+
+    const hyphenatedDetails = extractMailboxVerificationDetails({
+      subject: 'Sign in',
+      text: 'Sign-in code:\nNBW-VOW',
+      html: '',
+    });
+
+    expect(hyphenatedDetails.bestCode?.code).toBe('NBW-VOW');
+  });
+
+  it('extracts and compacts spaced numeric OTP codes', () => {
+    const details = extractMailboxVerificationDetails({
+      subject: 'Verification',
+      text: 'Use verification code 482 913 to finish signing in.',
+      html: '',
+    });
+
+    expect(details.bestCode?.code).toBe('482913');
+  });
 });

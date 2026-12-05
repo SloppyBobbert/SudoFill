@@ -3,14 +3,18 @@ import type { MailboxLink, MailboxVerificationCode, MailboxVerificationDetails }
 const URL_PATTERN = /https?:\/\/[^\s"'<>]+/gi;
 const HTML_LINK_PATTERN = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
 const CODE_LINE_PATTERNS = [
+  /(?:verification|security|sign[- ]?in|login|one[- ]?time|passcode|otp)[^\n\r]{0,24}?code[^\n\r]{0,12}?\b(\d{3,4}[ \t]\d{3,4})\b/gi,
   /(?:verification|security|sign[- ]?in|login|one[- ]?time|passcode|otp)[^\n\r]{0,24}?code[^\n\r]{0,12}?\b([A-Z0-9]{4,8}(?:-[A-Z0-9]{2,8})+)\b/gi,
   /(?:verification|security|sign[- ]?in|login|one[- ]?time|passcode|otp)[^\n\r]{0,24}?code[^\n\r]{0,12}?\b([A-Z0-9]{4,8}\b(?=.*\d)[A-Z0-9-]{3,12})/gi,
   /(?:verification|security|sign[- ]?in|login|one[- ]?time|passcode|otp)[^\n\r]{0,24}?code[^\n\r]{0,12}?\b([A-Z0-9]{4,10})\b/gi,
+  /code[^\n\r]{0,12}?\b(\d{3,4}[ \t]\d{3,4})\b/gi,
   /code[^\n\r]{0,12}?\b([A-Z0-9]{4,8}(?:-[A-Z0-9]{2,8})+)\b/gi,
   /code[^\n\r]{0,12}?\b([A-Z0-9]{4,10})\b/gi,
 ];
 const TOKEN_PATTERN =
-  /\b(?:[A-Z0-9]{2,8}-){1,3}[A-Z0-9]{2,8}\b|\b(?=.{4,10}\b)(?=.*\d)[A-Z0-9]{4,10}\b/g;
+  /\b\d{3,4}[ \t]\d{3,4}\b|\b(?:[A-Z0-9]{2,8}-){1,3}[A-Z0-9]{2,8}\b|\b(?=.{4,10}\b)(?=.*\d)[A-Z0-9]{4,10}\b/g;
+const STANDALONE_CODE_LINE_PATTERN =
+  /^(?:\d{3,4}[ \t]+\d{3,4}|(?:[A-Z0-9]{2,8}-){1,3}[A-Z0-9]{2,8}|(?=[A-Z0-9]*\d)[A-Z0-9]{4,10})$/i;
 const MAX_LINK_CANDIDATES = 8;
 const MAX_CODE_CANDIDATES = 5;
 const HIGH_CONFIDENCE_LINK_SCORE = 18;
@@ -276,7 +280,11 @@ type RawCodeCandidate = {
 };
 
 function normalizeCandidateCode(value: string) {
-  return value.replace(/\s+/g, ' ').trim();
+  const trimmed = value.replace(/\s+/g, ' ').trim();
+  if (/^\d{3,4} \d{3,4}$/.test(trimmed)) {
+    return trimmed.replace(/ /g, '');
+  }
+  return trimmed;
 }
 
 function isLikelyCodeToken(value: string) {
@@ -322,7 +330,9 @@ function collectRawCodeCandidates(subject: string, text: string, html: string) {
     }
   };
 
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+
     for (const pattern of CODE_LINE_PATTERNS) {
       for (const match of line.matchAll(new RegExp(pattern))) {
         addCandidate(match[1] ?? '', line, 22);
@@ -334,6 +344,17 @@ function collectRawCodeCandidates(subject: string, text: string, html: string) {
         const token = match[0] ?? '';
         if (hasVerificationCueNearToken(line, match.index ?? 0, token.length)) {
           addCandidate(token, line, 16);
+        }
+      }
+
+      const nextLine = lines[index + 1];
+      if (nextLine && STANDALONE_CODE_LINE_PATTERN.test(nextLine)) {
+        const normalizedNext = normalizeCandidateCode(nextLine);
+        const looksLikeCalendarYear = /^(?:19|20)\d{2}$/.test(normalizedNext);
+        const hasExplicitCodeKeyword = /\b(code|otp|passcode|pin)\b/i.test(line);
+
+        if (!looksLikeCalendarYear || hasExplicitCodeKeyword) {
+          addCandidate(nextLine, `${line} ${nextLine}`, 22);
         }
       }
     }

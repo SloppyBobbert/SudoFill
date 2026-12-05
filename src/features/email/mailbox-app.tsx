@@ -1,29 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowRight,
+  ArrowLeft,
+  Check,
+  ChevronRight,
   Copy,
   ExternalLink,
+  Inbox,
   Mail,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   RefreshCw,
-  SlidersHorizontal,
+  Settings,
   Trash2,
   WandSparkles,
-  X,
 } from 'lucide-react';
 
+import { BrandMark } from '../../components/brand-mark';
 import { ConfirmDialog } from '../../components/confirm-dialog';
 import { GithubFooter } from '../../components/github-footer';
 import { EMPTY_MAILBOX_SNAPSHOT } from './state';
 import type { MailboxCommand, MailboxSnapshot } from './types';
 import {
   copyTextToClipboard,
-  formatTimestamp,
   fillVerificationCodeOnPage,
+  formatTimestamp,
+  getExtensionUrl,
   MAILBOX_AUTOFILL_IDLE_MESSAGE,
   MAILBOX_AUTOFILL_MISSING_MAILBOX_MESSAGE,
   runMailboxAutofillFlow,
   sendMailboxCommand,
+  subscribeToMailboxSnapshots,
   toTransportFailureResponse,
   useCopiedFlash,
   useMailboxUiVisibilityReporting,
@@ -80,7 +87,7 @@ function getMostRecentMessage(messages: MailboxSnapshot['messages']) {
 }
 
 async function openFullMailboxPage() {
-  const mailboxUrl = chrome.runtime.getURL('mailbox.html');
+  const mailboxUrl = getExtensionUrl('mailbox.html');
   const [existingTab] = await callWebExtensionApi<chrome.tabs.Tab[]>('tabs', 'query', {
     url: mailboxUrl,
   });
@@ -89,7 +96,9 @@ async function openFullMailboxPage() {
     await callWebExtensionApi('tabs', 'update', existingTab.id, { active: true });
 
     if (existingTab.windowId !== undefined) {
-      await Promise.resolve(chrome.windows.update(existingTab.windowId, { focused: true }));
+      await callWebExtensionApi('windows', 'update', existingTab.windowId, {
+        focused: true,
+      }).catch(() => undefined);
     }
 
     return;
@@ -103,85 +112,110 @@ type AutofillStatus =
   | { tone: 'success'; message: string }
   | { tone: 'error'; message: string };
 
-type SidebarActionStatus =
+type ActionStatus =
   | { tone: 'idle'; message: ''; source: null }
   | { tone: 'success'; message: string; source: 'mailbox' | 'ui' }
   | { tone: 'error'; message: string; source: 'mailbox' | 'ui' };
 
-function MessagePanel({
+function StatusDot({ status }: { status: MailboxSnapshot['status'] }) {
+  const colorClass =
+    status === 'active'
+      ? 'bg-success'
+      : status === 'creating'
+        ? 'bg-warning'
+        : status === 'error'
+          ? 'bg-danger'
+          : 'bg-ink-muted';
+
+  return (
+    <span
+      aria-hidden='true'
+      className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${colorClass}`}
+    />
+  );
+}
+
+function MessageReader({
   snapshot,
+  pendingMessageId,
+  onBack,
   onOpenLink,
   onFillCode,
-  pendingMessageId,
-  inline = false,
 }: {
   snapshot: MailboxSnapshot;
-  onOpenLink: (url: string) => void;
-  onFillCode: (code: string) => void;
   pendingMessageId: string | null;
-  inline?: boolean;
+  onBack: () => void;
+  onOpenLink: (url: string) => void;
+  onFillCode: (
+    code: string,
+    context?: { preferredUrl?: string; preferredHostname?: string },
+  ) => void;
 }) {
   const isPendingDifferentMessage =
     pendingMessageId !== null && pendingMessageId !== snapshot.selectedMessageId;
-  const wrapperClassName = inline
-    ? 'animate-fade-in overflow-hidden rounded-b-xl border border-border-dim border-t-0 bg-surface-raised/55 px-4 py-4 shadow-[0_12px_24px_rgba(0,0,0,0.12)]'
-    : 'animate-fade-in flex flex-col border-t border-border-dim px-4 py-4';
-
-  if (!snapshot.selectedMessage || isPendingDifferentMessage) {
-    return (
-      <section className={wrapperClassName}>
-        <div className='flex flex-col items-center gap-2 text-ink-muted'>
-          <Mail className='h-5 w-5' />
-          <span className='text-sm'>
-            {pendingMessageId || snapshot.selectedMessageId
-              ? 'Loading message…'
-              : 'Select a message to read it'}
-          </span>
-        </div>
-      </section>
-    );
-  }
-
-  const message = snapshot.selectedMessage;
 
   return (
-    <section className={wrapperClassName}>
-      <div>
-        <h2
-          className={`font-brand break-words font-semibold leading-snug text-ink ${inline ? 'text-base' : 'text-lg'}`}
+    <div className='animate-fade-in flex flex-1 flex-col'>
+      <div className='sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border-dim bg-surface px-3.5 py-2'>
+        <button
+          className='inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
+          onClick={onBack}
+          type='button'
         >
-          {message.subject}
-        </h2>
-        <p className={`${inline ? 'mt-1 text-[11px]' : 'mt-1 text-xs'} break-words text-ink-muted`}>
-          {message.from}
-        </p>
+          <ArrowLeft className='h-3.5 w-3.5' />
+          Back to inbox
+        </button>
+        <span className='text-[11px] text-ink-muted tabular-nums'>
+          {snapshot.messages.length} {snapshot.messages.length === 1 ? 'message' : 'messages'}
+        </span>
       </div>
 
-      <MailboxVerificationActions
-        onFillCode={onFillCode}
-        onOpenLink={onOpenLink}
-        verification={message.verification}
-      />
+      {!snapshot.selectedMessage || isPendingDifferentMessage ? (
+        <div className='flex flex-1 flex-col items-center justify-center gap-2 px-4 py-12 text-center text-ink-muted'>
+          <Mail className='h-5 w-5 opacity-50' />
+          <span className='text-xs'>Loading message…</span>
+        </div>
+      ) : (
+        <>
+          <div className='border-b border-border-dim px-3.5 py-3'>
+            <h2 className='break-words text-sm font-semibold leading-snug text-ink'>
+              {snapshot.selectedMessage.subject}
+            </h2>
+            <div className='mt-1.5 flex items-baseline justify-between gap-2 text-xs text-ink-muted'>
+              <span className='min-w-0 truncate'>{snapshot.selectedMessage.from}</span>
+              <span className='shrink-0 text-[11px] tabular-nums'>
+                {formatTimestamp(snapshot.selectedMessage.createdAt)}
+              </span>
+            </div>
+          </div>
 
-      <div
-        className={`${inline ? 'mt-3 text-[13px]' : 'mt-4 text-sm'} overflow-x-hidden leading-relaxed text-ink-secondary`}
-      >
-        <MailboxMessageBody message={message} onOpenLink={onOpenLink} />
-      </div>
-    </section>
+          <MailboxVerificationActions
+            onFillCode={onFillCode}
+            onOpenLink={onOpenLink}
+            verification={snapshot.selectedMessage.verification}
+          />
+
+          <div className='px-3.5 py-3.5 text-[13px] leading-relaxed text-ink-secondary'>
+            <MailboxMessageBody message={snapshot.selectedMessage} onOpenLink={onOpenLink} />
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 
 export function MailboxApp() {
   const [snapshot, setSnapshot] = useState<MailboxSnapshot>(EMPTY_MAILBOX_SNAPSHOT);
   const [isBusy, setIsBusy] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [pendingMessageId, setPendingMessageId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'list' | 'detail'>('list');
   const [isVisible, setIsVisible] = useState(() => document.visibilityState === 'visible');
   const [autofillStatus, setAutofillStatus] = useState<AutofillStatus>({
     tone: 'idle',
     message: MAILBOX_AUTOFILL_IDLE_MESSAGE,
   });
-  const [sidebarActionStatus, setSidebarActionStatus] = useState<SidebarActionStatus>({
+  const [actionStatus, setActionStatus] = useState<ActionStatus>({
     tone: 'idle',
     message: '',
     source: null,
@@ -193,19 +227,11 @@ export function MailboxApp() {
   const previousAddressRef = useRef<string | null>(snapshot.address);
   const manualMessageSelectionRef = useRef(false);
   const autoOpenedMessageIdRef = useRef<string | null>(null);
+
   const isSidepanel = document.documentElement.classList.contains('sidepanel');
   const canOpenFirefoxSidebar = !isSidepanel && Boolean(getFirefoxSidebarAction()?.open);
   const canCloseFirefoxSidebar = isSidepanel && Boolean(getFirefoxSidebarAction()?.close);
-  const isPollingActive = snapshot.pollingActive;
   const hasMailbox = Boolean(snapshot.address);
-  const activeInlineMessageId = pendingMessageId ?? snapshot.selectedMessageId;
-  const shouldShowPersistentMailboxError =
-    Boolean(snapshot.error) &&
-    !(
-      sidebarActionStatus.tone === 'error' &&
-      sidebarActionStatus.source === 'mailbox' &&
-      sidebarActionStatus.message === snapshot.error
-    );
 
   useEffect(() => {
     snapshotRef.current = snapshot;
@@ -223,6 +249,7 @@ export function MailboxApp() {
     if (previousAddress !== snapshot.address) {
       manualMessageSelectionRef.current = false;
       autoOpenedMessageIdRef.current = null;
+      setViewMode('list');
     }
 
     previousAddressRef.current = snapshot.address;
@@ -239,21 +266,38 @@ export function MailboxApp() {
   }, [autofillStatus, snapshot.address]);
 
   useEffect(() => {
-    if (sidebarActionStatus.tone === 'idle') {
+    if (actionStatus.tone === 'idle') {
       return undefined;
     }
 
     const timeout = window.setTimeout(
       () => {
-        setSidebarActionStatus({ tone: 'idle', message: '', source: null });
+        setActionStatus({ tone: 'idle', message: '', source: null });
       },
-      sidebarActionStatus.tone === 'success' ? 2200 : 5000,
+      actionStatus.tone === 'success' ? 2400 : 5000,
     );
 
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [sidebarActionStatus]);
+  }, [actionStatus]);
+
+  useEffect(() => {
+    if (autofillStatus.tone === 'idle') {
+      return undefined;
+    }
+
+    const timeout = window.setTimeout(
+      () => {
+        setAutofillStatus({ tone: 'idle', message: MAILBOX_AUTOFILL_IDLE_MESSAGE });
+      },
+      autofillStatus.tone === 'success' ? 3500 : 5000,
+    );
+
+    return () => {
+      window.clearTimeout(timeout);
+    };
+  }, [autofillStatus]);
 
   useEffect(() => {
     function handleVisibilityChange() {
@@ -280,14 +324,14 @@ export function MailboxApp() {
           : action === 'open-full-page'
             ? 'Failed to open full-page mailbox'
             : action === 'copy-address'
-              ? 'Could not copy address to clipboard'
+              ? 'Could not copy address'
               : 'Failed to open settings';
     console.error(message, error);
-    setSidebarActionStatus({ tone: 'error', message, source: 'ui' });
+    setActionStatus({ tone: 'error', message, source: 'ui' });
   }
 
   function clearUiActionError() {
-    setSidebarActionStatus((currentStatus) =>
+    setActionStatus((currentStatus) =>
       currentStatus.source === 'ui' ? { tone: 'idle', message: '', source: null } : currentStatus,
     );
   }
@@ -299,20 +343,32 @@ export function MailboxApp() {
       const response = await sendMailboxCommand({ type: 'mailbox:get-state' }).catch((error) =>
         toTransportFailureResponse(error, { type: 'mailbox:get-state' }, snapshotRef.current),
       );
-      if (!disposed) setSnapshot(response.snapshot);
+      if (!disposed) {
+        setSnapshot(response.snapshot);
+      }
     }
 
+    const unsubscribe = subscribeToMailboxSnapshots((nextSnapshot) => {
+      if (!disposed) {
+        setSnapshot(nextSnapshot);
+      }
+    });
+
     void loadState();
-    const interval = window.setInterval(loadState, isVisible ? 500 : 1000);
+    const interval = window.setInterval(loadState, 5_000);
     return () => {
       disposed = true;
+      unsubscribe();
       window.clearInterval(interval);
     };
-  }, [isVisible]);
+  }, []);
 
   const runCommand = useCallback(async (command: MailboxCommand) => {
     if (command.type === 'mailbox:open-message') {
       setPendingMessageId(command.messageId);
+    }
+    if (command.type === 'mailbox:refresh') {
+      setIsRefreshing(true);
     }
 
     setIsBusy(true);
@@ -323,33 +379,33 @@ export function MailboxApp() {
       setSnapshot(response.snapshot);
 
       if (!response.ok) {
-        setSidebarActionStatus({ tone: 'error', message: response.error, source: 'mailbox' });
+        setActionStatus({ tone: 'error', message: response.error, source: 'mailbox' });
       } else if (response.snapshot.error) {
-        setSidebarActionStatus({
+        setActionStatus({
           tone: 'error',
           message: response.snapshot.error,
           source: 'mailbox',
         });
       } else if (command.type === 'mailbox:create') {
-        setSidebarActionStatus({
+        setActionStatus({
           tone: 'success',
-          message: 'Temporary mailbox created.',
+          message: 'Temporary mailbox ready.',
           source: 'mailbox',
         });
       } else if (command.type === 'mailbox:refresh') {
-        setSidebarActionStatus({
+        setActionStatus({
           tone: 'success',
-          message: 'Mailbox refreshed.',
+          message: 'Inbox synced.',
           source: 'mailbox',
         });
       } else if (command.type === 'mailbox:discard') {
-        setSidebarActionStatus({
+        setActionStatus({
           tone: 'success',
           message: 'Mailbox discarded.',
           source: 'mailbox',
         });
       } else {
-        setSidebarActionStatus((currentStatus) =>
+        setActionStatus((currentStatus) =>
           currentStatus.source === 'mailbox'
             ? { tone: 'idle', message: '', source: null }
             : currentStatus,
@@ -361,6 +417,9 @@ export function MailboxApp() {
       if (command.type === 'mailbox:open-message') {
         setPendingMessageId(null);
       }
+      if (command.type === 'mailbox:refresh') {
+        setIsRefreshing(false);
+      }
       setIsBusy(false);
     }
   }, []);
@@ -369,6 +428,7 @@ export function MailboxApp() {
     async (messageId: string, source: 'manual' | 'auto') => {
       if (source === 'manual') {
         manualMessageSelectionRef.current = true;
+        setViewMode('detail');
       }
 
       const response = await runCommand({ type: 'mailbox:open-message', messageId });
@@ -376,6 +436,7 @@ export function MailboxApp() {
       if (source === 'auto') {
         if (response.ok) {
           autoOpenedMessageIdRef.current = messageId;
+          setViewMode('detail');
         } else if (autoOpenedMessageIdRef.current === messageId) {
           autoOpenedMessageIdRef.current = null;
         }
@@ -426,26 +487,26 @@ export function MailboxApp() {
       const result = await fillVerificationCodeOnPage(code, context);
 
       if (result.ok) {
-        setSidebarActionStatus({
+        setActionStatus({
           tone: 'success',
-          message: 'Verification code sent to the page.',
+          message: 'Verification code filled.',
           source: 'ui',
         });
       } else {
-        setSidebarActionStatus({
+        setActionStatus({
           tone: 'error',
           message:
             result.reason === 'no-tab'
               ? 'Open the matching page first, then try again.'
-              : 'Could not fill a code field on the page.',
+              : 'Could not find a code input on this page.',
           source: 'ui',
         });
       }
     } catch (error) {
       console.error('Failed to fill verification code on page', error);
-      setSidebarActionStatus({
+      setActionStatus({
         tone: 'error',
-        message: 'Could not fill a code field on the page.',
+        message: 'Could not fill code on this page.',
         source: 'ui',
       });
     }
@@ -464,19 +525,6 @@ export function MailboxApp() {
     }
   }
 
-  function openDiscardConfirm() {
-    setDiscardConfirmOpen(true);
-  }
-
-  function closeDiscardConfirm() {
-    setDiscardConfirmOpen(false);
-  }
-
-  async function confirmDiscardMailbox() {
-    setDiscardConfirmOpen(false);
-    await runCommand({ type: 'mailbox:discard' });
-  }
-
   async function openAutofillSettings() {
     await callWebExtensionApi('runtime', 'openOptionsPage');
     clearUiActionError();
@@ -485,189 +533,229 @@ export function MailboxApp() {
     }
   }
 
+  const inlineNotice =
+    autofillStatus.tone !== 'idle'
+      ? { tone: autofillStatus.tone, message: autofillStatus.message }
+      : actionStatus.tone !== 'idle'
+        ? { tone: actionStatus.tone, message: actionStatus.message }
+        : snapshot.error
+          ? { tone: 'error' as const, message: snapshot.error }
+          : null;
+
+  const isDetailView =
+    hasMailbox &&
+    viewMode === 'detail' &&
+    Boolean(snapshot.selectedMessageId || pendingMessageId) &&
+    snapshot.messages.length > 0;
+
   return (
-    <main
-      className={`flex h-full min-h-0 w-full font-body text-ink antialiased ${
-        isSidepanel ? 'overflow-hidden bg-void' : 'bg-void'
-      }`}
-    >
-      <div
-        ref={scrollRegionRef}
-        className={`flex min-h-0 w-full flex-1 flex-col overflow-y-auto ${
-          isSidepanel ? 'sidepanel-scroll-region' : 'popup-scroll-region'
-        }`}
-      >
-        <header className='animate-fade-in px-3 pt-4 pb-3 sm:px-4 sm:pt-5 sm:pb-4'>
-          <div className='flex items-baseline justify-between'>
-            <h1 className='font-brand text-2xl font-bold tracking-tight'>SudoFill</h1>
-            <div className='flex items-center gap-2'>
-              {canOpenFirefoxSidebar && (
-                <button
-                  className='flex cursor-pointer items-center gap-1 rounded-md border border-border-dim bg-surface-raised px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:border-accent/40 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40'
-                  disabled={isBusy}
-                  onClick={() => {
-                    void openFirefoxSidebar()
-                      .then(() => {
-                        clearUiActionError();
-                        if (!isSidepanel) {
-                          window.close();
-                        }
-                      })
-                      .catch((error) => reportUiActionFailure('open-sidebar', error));
-                  }}
-                  type='button'
-                >
-                  <ArrowRight className='h-3 w-3' />
-                  Open sidebar
-                </button>
-              )}
-              {!hasMailbox && (
-                <button
-                  className='flex cursor-pointer items-center gap-1 rounded-md border border-border-dim bg-surface-raised px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:border-accent/40 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40'
-                  disabled={isBusy}
-                  onClick={() => {
-                    void openFullMailboxPage()
-                      .then(() => clearUiActionError())
-                      .catch((error) => reportUiActionFailure('open-full-page', error));
-                  }}
-                  type='button'
-                >
-                  <ExternalLink className='h-3 w-3' />
-                  Full page
-                </button>
-              )}
-              {snapshot.unreadCount > 0 && (
-                <span className='flex items-center gap-1.5 rounded-full bg-unread-bg px-2.5 py-0.5 text-xs font-medium text-unread'>
-                  <span className='inline-block h-1.5 w-1.5 animate-pulse-unread rounded-full bg-unread' />
-                  {snapshot.unreadCount} new
-                </span>
-              )}
-              {canCloseFirefoxSidebar && (
-                <button
-                  aria-label='Close sidebar'
-                  className='flex cursor-pointer items-center justify-center rounded-md border border-border-dim bg-surface-raised p-1.5 text-ink-muted transition-colors hover:border-accent/40 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40'
-                  disabled={isBusy}
-                  onClick={() => {
-                    void closeFirefoxSidebar()
-                      .then(() => clearUiActionError())
-                      .catch((error) => reportUiActionFailure('close-sidebar', error));
-                  }}
-                  type='button'
-                >
-                  <X className='h-3.5 w-3.5' />
-                </button>
-              )}
-            </div>
-          </div>
-          {isSidepanel && (
-            <p className='mt-2 max-w-2xl text-sm leading-relaxed text-ink-secondary'>
-              Generate a temporary inbox, autofill signup forms, and review verification links
-              without leaving the page.
-            </p>
+    <main className='flex h-full min-h-0 w-full flex-col overflow-hidden bg-void font-sans text-ink antialiased'>
+      <header className='flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-dim bg-surface px-3.5'>
+        <div className='flex min-w-0 items-center gap-2'>
+          <BrandMark className='h-6 w-6 shrink-0' />
+          <span className='truncate text-sm font-semibold tracking-tight text-ink'>SudoFill</span>
+          <StatusDot status={snapshot.status} />
+        </div>
+
+        <div className='flex items-center gap-1'>
+          {canOpenFirefoxSidebar && (
+            <button
+              aria-label='Open sidebar'
+              className='inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
+              disabled={isBusy}
+              onClick={() => {
+                void openFirefoxSidebar()
+                  .then(() => {
+                    clearUiActionError();
+                    if (!isSidepanel) {
+                      window.close();
+                    }
+                  })
+                  .catch((error) => reportUiActionFailure('open-sidebar', error));
+              }}
+              title='Open sidebar'
+              type='button'
+            >
+              <PanelRightOpen className='h-3.5 w-3.5' />
+            </button>
           )}
-        </header>
-
-        {hasMailbox ? (
-          <div
-            className='animate-fade-in space-y-3 px-3 pb-4 sm:px-4'
-            style={{ animationDelay: '60ms' }}
+          <button
+            aria-label='Open full-page mailbox'
+            className='inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
+            disabled={isBusy}
+            onClick={() => {
+              void openFullMailboxPage()
+                .then(() => clearUiActionError())
+                .catch((error) => reportUiActionFailure('open-full-page', error));
+            }}
+            title='Open full-page mailbox'
+            type='button'
           >
-            <div className='overflow-hidden rounded-xl border border-border-dim bg-surface/95 shadow-[0_1px_0_rgba(255,255,255,0.03)]'>
-              <div className='p-3'>
-                <button
-                  className='flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50'
-                  disabled={isBusy}
-                  onClick={() => void autofillCurrentPage()}
-                  type='button'
-                >
-                  <WandSparkles className='h-3.5 w-3.5' />
-                  Autofill page
-                </button>
-              </div>
+            <ExternalLink className='h-3.5 w-3.5' />
+          </button>
+          <button
+            aria-label='Open settings'
+            className='inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
+            disabled={isBusy}
+            onClick={() =>
+              void openAutofillSettings().catch((error) =>
+                reportUiActionFailure('open-settings', error),
+              )
+            }
+            title='Settings'
+            type='button'
+          >
+            <Settings className='h-3.5 w-3.5' />
+          </button>
+          {canCloseFirefoxSidebar && (
+            <button
+              aria-label='Close sidebar'
+              className='inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
+              disabled={isBusy}
+              onClick={() => {
+                void closeFirefoxSidebar()
+                  .then(() => clearUiActionError())
+                  .catch((error) => reportUiActionFailure('close-sidebar', error));
+              }}
+              title='Close sidebar'
+              type='button'
+            >
+              <PanelRightClose className='h-3.5 w-3.5' />
+            </button>
+          )}
+        </div>
+      </header>
+
+      {hasMailbox ? (
+        <div className='flex min-h-0 flex-1 flex-col'>
+          <div className='shrink-0 space-y-2.5 border-b border-border-dim bg-surface/60 px-3.5 py-3'>
+            <div className='flex items-center gap-1.5 rounded-lg border border-border bg-void px-2.5 py-1.5'>
+              <button
+                className='min-w-0 flex-1 cursor-pointer truncate text-left font-mono text-xs font-medium text-ink transition-colors hover:text-accent'
+                onClick={() => void copyAddress()}
+                title={snapshot.address ?? undefined}
+                type='button'
+              >
+                {snapshot.address}
+              </button>
+              <button
+                aria-label={copied ? 'Copied address' : 'Copy address'}
+                className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  copied
+                    ? 'border-success-border bg-success-bg text-success'
+                    : 'border-border bg-surface-raised text-ink-secondary hover:bg-surface-hover hover:text-ink'
+                }`}
+                disabled={isBusy}
+                onClick={() => void copyAddress()}
+                type='button'
+              >
+                {copied ? <Check className='h-3 w-3' /> : <Copy className='h-3 w-3' />}
+                {copied ? 'Copied' : 'Copy'}
+              </button>
+              <button
+                aria-label='Discard email'
+                className='inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-danger-bg hover:text-danger disabled:cursor-not-allowed disabled:opacity-40'
+                disabled={isBusy}
+                onClick={() => setDiscardConfirmOpen(true)}
+                title='Discard mailbox'
+                type='button'
+              >
+                <Trash2 className='h-3.5 w-3.5' />
+              </button>
             </div>
 
-            <div className='overflow-hidden rounded-xl border border-border-dim bg-surface/95 shadow-[0_1px_0_rgba(255,255,255,0.03)]'>
-              <div className='p-3'>
-                <p className='text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-muted'>
-                  Address
-                </p>
-                <div className='mt-2 flex items-center gap-2'>
-                  <p className='min-w-0 flex-1 truncate text-sm font-semibold text-accent'>
-                    {snapshot.address}
-                  </p>
-                  <button
-                    className='flex shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md border border-border px-2 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-accent/40 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40'
-                    disabled={isBusy}
-                    onClick={() => void copyAddress()}
-                    type='button'
-                  >
-                    <Copy className='h-3 w-3' />
-                    {copied ? 'Copied!' : 'Copy'}
-                  </button>
-                </div>
-              </div>
-            </div>
+            <button
+              className='flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50'
+              disabled={isBusy}
+              onClick={() => void autofillCurrentPage()}
+              type='button'
+            >
+              <WandSparkles className='h-3.5 w-3.5' />
+              Autofill page
+            </button>
 
-            <div className='overflow-hidden rounded-xl border border-border-dim bg-surface/95 shadow-[0_1px_0_rgba(255,255,255,0.03)]'>
-              <div className='flex items-center justify-between gap-3 border-b border-border-dim px-3 py-2.5'>
-                <div className='flex min-w-0 items-center gap-2'>
-                  <p className='text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-muted'>
-                    Inbox
-                  </p>
-                </div>
-                <div className='flex items-center gap-1'>
+            {inlineNotice && (
+              <p
+                aria-live={inlineNotice.tone === 'error' ? 'assertive' : 'polite'}
+                className={`text-xs leading-snug ${
+                  inlineNotice.tone === 'error' ? 'text-danger' : 'text-success'
+                }`}
+                role={inlineNotice.tone === 'error' ? 'alert' : 'status'}
+              >
+                {inlineNotice.message}
+              </p>
+            )}
+          </div>
+
+          <div
+            ref={scrollRegionRef}
+            className={`flex min-h-0 flex-1 flex-col overflow-y-auto ${
+              isSidepanel ? 'sidepanel-scroll-region' : 'popup-scroll-region'
+            }`}
+          >
+            {isDetailView ? (
+              <MessageReader
+                onBack={() => {
+                  manualMessageSelectionRef.current = true;
+                  setViewMode('list');
+                }}
+                onFillCode={handleFillCode}
+                onOpenLink={(url) => void runCommand({ type: 'mailbox:open-link', url })}
+                pendingMessageId={pendingMessageId}
+                snapshot={snapshot}
+              />
+            ) : (
+              <div className='flex flex-1 flex-col'>
+                <div className='sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border-dim bg-void/95 px-3.5 py-2 backdrop-blur-xs'>
+                  <div className='flex items-center gap-2'>
+                    <Inbox className='h-3.5 w-3.5 text-ink-muted' />
+                    <span className='text-xs font-semibold text-ink'>Inbox</span>
+                    <span className='rounded-full bg-surface-raised px-1.5 py-0.5 text-[10px] font-medium text-ink-secondary tabular-nums'>
+                      {snapshot.messages.length}
+                    </span>
+                    {snapshot.unreadCount > 0 && (
+                      <span className='rounded-full bg-unread-bg px-1.5 py-0.5 text-[10px] font-medium text-unread tabular-nums'>
+                        {snapshot.unreadCount} unread
+                      </span>
+                    )}
+                  </div>
                   <button
                     aria-label='Refresh inbox'
-                    className='flex cursor-pointer items-center justify-center rounded-md border border-border-dim bg-surface-raised p-1.5 text-ink-muted transition-colors hover:border-accent/40 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40'
+                    className='inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
                     disabled={isBusy}
                     onClick={() => void runCommand({ type: 'mailbox:refresh' })}
+                    title='Refresh inbox'
                     type='button'
                   >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${isBusy || isPollingActive ? 'animate-[spin_2s_linear_infinite]' : ''}`}
-                    />
-                  </button>
-                  <button
-                    aria-label='Open full-page mailbox'
-                    className='flex cursor-pointer items-center justify-center rounded-md border border-border-dim bg-surface-raised p-1.5 text-ink-muted transition-colors hover:border-accent/40 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40'
-                    disabled={isBusy}
-                    onClick={() => {
-                      void openFullMailboxPage()
-                        .then(() => clearUiActionError())
-                        .catch((error) => reportUiActionFailure('open-full-page', error));
-                    }}
-                    type='button'
-                  >
-                    <ExternalLink className='h-3.5 w-3.5' />
+                    <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
                   </button>
                 </div>
-              </div>
 
-              {snapshot.messages.length > 0 ? (
-                <div className='divide-y divide-border-dim'>
-                  {snapshot.messages.map((message) => {
-                    const isActive = activeInlineMessageId === message.id;
+                {snapshot.messages.length > 0 ? (
+                  <div className='divide-y divide-border-dim'>
+                    {snapshot.messages.map((message) => {
+                      const isSelected = snapshot.selectedMessageId === message.id;
 
-                    return (
-                      <div key={message.id} className='border-b border-border-dim last:border-b-0'>
+                      return (
                         <button
-                          className={`group flex w-full cursor-pointer items-start gap-2.5 px-3 py-2.5 text-left transition-colors ${
-                            isActive ? 'bg-accent-bg' : 'hover:bg-surface-hover'
+                          key={message.id}
+                          className={`group flex w-full cursor-pointer items-start gap-2.5 px-3.5 py-2.5 text-left transition-colors ${
+                            isSelected ? 'bg-surface-raised' : 'hover:bg-surface'
                           }`}
                           disabled={isBusy}
                           onClick={() => void openMessage(message.id, 'manual')}
                           type='button'
                         >
-                          <div className='flex h-5 w-2 shrink-0 items-center'>
+                          <div className='mt-1.5 flex w-2 shrink-0 justify-center'>
                             {!message.seen && (
-                              <span className='inline-block h-2 w-2 animate-pulse-unread rounded-full bg-unread' />
+                              <span className='inline-block h-1.5 w-1.5 rounded-full bg-unread' />
                             )}
                           </div>
 
                           <div className='min-w-0 flex-1'>
                             <div className='flex items-baseline justify-between gap-2'>
                               <p
-                                className={`truncate text-sm ${
+                                className={`truncate text-xs ${
                                   !message.seen
                                     ? 'font-semibold text-ink'
                                     : 'font-medium text-ink-secondary'
@@ -675,252 +763,116 @@ export function MailboxApp() {
                               >
                                 {message.subject}
                               </p>
-                              <span className='shrink-0 text-[10px] text-ink-muted'>
+                              <span className='shrink-0 text-[10px] text-ink-muted tabular-nums'>
                                 {formatTimestamp(message.createdAt)}
                               </span>
                             </div>
-                            <p className='mt-0.5 truncate text-xs text-ink-muted'>{message.from}</p>
-                            <p className='mt-0.5 line-clamp-1 text-xs text-ink-secondary'>
+                            <p className='mt-0.5 truncate text-[11px] text-ink-muted'>
+                              {message.from}
+                            </p>
+                            <p className='mt-0.5 line-clamp-1 text-[11px] text-ink-secondary'>
                               {message.intro}
                             </p>
                           </div>
 
-                          <ArrowRight className='mt-1 h-3.5 w-3.5 shrink-0 text-ink-muted opacity-0 transition-opacity group-hover:opacity-60' />
+                          <ChevronRight className='mt-1 h-3.5 w-3.5 shrink-0 text-ink-muted opacity-0 transition-opacity group-hover:opacity-100' />
                         </button>
-
-                        {isActive && (
-                          <MessagePanel
-                            inline
-                            onFillCode={handleFillCode}
-                            onOpenLink={(url) =>
-                              void runCommand({ type: 'mailbox:open-link', url })
-                            }
-                            pendingMessageId={pendingMessageId}
-                            snapshot={snapshot}
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className='flex flex-col items-center gap-2 px-4 py-8 text-center text-ink-muted'>
-                  <Mail className='h-5 w-5 opacity-30' />
-                  <p className='text-sm'>No messages yet</p>
-                  <p className='text-xs'>Keep the mailbox active and refresh after signing up.</p>
-                </div>
-              )}
-            </div>
-
-            <div className='overflow-hidden rounded-xl border border-border-dim bg-surface/95 shadow-[0_1px_0_rgba(255,255,255,0.03)]'>
-              <div className='space-y-3 p-3'>
-                <div className='flex flex-wrap items-center justify-between gap-2'>
-                  <div className='text-[11px] leading-relaxed text-ink-muted'>
-                    <p>{autofillStatus.message}</p>
-                    {sidebarActionStatus.tone !== 'idle' && (
-                      <p
-                        className={`mt-1 ${
-                          sidebarActionStatus.tone === 'error' ? 'text-danger' : 'text-accent'
-                        }`}
-                      >
-                        {sidebarActionStatus.message}
-                      </p>
-                    )}
-                    {shouldShowPersistentMailboxError && snapshot.error && (
-                      <p className='mt-1 text-danger'>{snapshot.error}</p>
-                    )}
+                      );
+                    })}
                   </div>
-                  <div className='flex items-center gap-2'>
-                    <button
-                      className='flex cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-accent/40 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40'
-                      disabled={isBusy}
-                      onClick={() =>
-                        void openAutofillSettings().catch((error) =>
-                          reportUiActionFailure('open-settings', error),
-                        )
-                      }
-                      type='button'
-                    >
-                      <SlidersHorizontal className='h-3 w-3' />
-                      Settings
-                    </button>
-                    <button
-                      className='flex cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:border-danger-border hover:text-danger disabled:cursor-not-allowed disabled:opacity-40'
-                      disabled={isBusy}
-                      onClick={openDiscardConfirm}
-                      type='button'
-                    >
-                      <Trash2 className='h-3 w-3' />
-                      Discard email
-                    </button>
-                  </div>
-                </div>
-                <div className='flex items-center justify-between border-t border-border-dim pt-2 text-[10px] font-medium text-ink-muted'>
-                  <span className='uppercase tracking-widest'>
-                    {snapshot.status === 'idle'
-                      ? 'Idle'
-                      : snapshot.status === 'creating'
-                        ? 'Creating'
-                        : snapshot.status === 'error'
-                          ? 'Error'
-                          : 'Active'}
-                  </span>
-                  <span>
-                    {snapshot.lastCheckedAt
-                      ? formatTimestamp(snapshot.lastCheckedAt)
-                      : 'Not checked yet'}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className='animate-fade-in px-3 pb-4 sm:px-4' style={{ animationDelay: '60ms' }}>
-              <div className='overflow-hidden rounded-xl border border-border-dim bg-surface/95 shadow-[0_1px_0_rgba(255,255,255,0.03)]'>
-                <div className='p-4'>
-                  <button
-                    className='flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-accent px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50'
-                    disabled={isBusy || snapshot.status === 'creating'}
-                    onClick={() => void runCommand({ type: 'mailbox:create' })}
-                    type='button'
-                  >
-                    <Plus className='h-4 w-4' />
-                    {snapshot.status === 'creating' ? 'Creating...' : 'Create temp email'}
-                  </button>
-                  <p className='mt-3 text-center text-xs leading-relaxed text-ink-muted'>
-                    Session-only. Polling continues while the browser is open.
-                  </p>
-                </div>
-
-                <div className='flex items-center justify-between border-t border-border-dim bg-surface-raised px-4 py-2 text-[10px] font-medium text-ink-muted'>
-                  <span className='uppercase tracking-widest'>
-                    {snapshot.status === 'idle'
-                      ? 'Idle'
-                      : snapshot.status === 'creating'
-                        ? 'Creating'
-                        : snapshot.status === 'error'
-                          ? 'Error'
-                          : 'Active'}
-                  </span>
-                  <span>
-                    {snapshot.lastCheckedAt
-                      ? formatTimestamp(snapshot.lastCheckedAt)
-                      : 'Not checked yet'}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {sidebarActionStatus.tone === 'error' && (
-              <div className='animate-fade-in px-3 pb-4 sm:px-4'>
-                <div
-                  aria-atomic='true'
-                  aria-live='assertive'
-                  className='rounded-lg border border-danger-border bg-danger-bg px-4 py-3 text-xs text-danger'
-                  role='alert'
-                >
-                  <p>{sidebarActionStatus.message}</p>
-                </div>
-              </div>
-            )}
-            {sidebarActionStatus.tone === 'success' && (
-              <div className='animate-fade-in px-3 pb-4 sm:px-4'>
-                <div
-                  aria-atomic='true'
-                  aria-live='polite'
-                  className='rounded-lg border border-accent/25 bg-accent-bg px-4 py-3 text-xs text-accent'
-                  role='status'
-                >
-                  <p>{sidebarActionStatus.message}</p>
-                </div>
-              </div>
-            )}
-
-            <div className='animate-fade-in px-3 pb-4 sm:px-4' style={{ animationDelay: '90ms' }}>
-              <div className='overflow-hidden rounded-xl border border-border-dim bg-surface/95 shadow-[0_1px_0_rgba(255,255,255,0.03)]'>
-                <div className='p-4'>
-                  <div className='flex items-start justify-between gap-3'>
-                    <div>
-                      <p className='text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-muted'>
-                        Autofill
-                      </p>
-                      <p className='mt-2 text-sm leading-relaxed text-ink-secondary'>
-                        Use your saved ranges to generate a fake profile and fill common signup
-                        fields.
-                      </p>
-                    </div>
-                    <WandSparkles className='mt-0.5 h-4 w-4 shrink-0 text-accent' />
-                  </div>
-
-                  <div className='mt-4 flex flex-col gap-2 sm:flex-row'>
-                    <button
-                      className='flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50 sm:flex-1'
-                      disabled={isBusy}
-                      onClick={() => void autofillCurrentPage()}
-                      type='button'
-                    >
-                      <WandSparkles className='h-3.5 w-3.5' />
-                      Autofill page
-                    </button>
-                    <button
-                      className='flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-border px-3 py-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-accent/40 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 sm:flex-1'
-                      disabled={isBusy}
-                      onClick={() =>
-                        void openAutofillSettings().catch((error) =>
-                          reportUiActionFailure('open-settings', error),
-                        )
-                      }
-                      type='button'
-                    >
-                      <SlidersHorizontal className='h-3.5 w-3.5' />
-                      Settings
-                    </button>
-                  </div>
-                </div>
-
-                <div className='border-t border-border-dim bg-surface-raised px-4 py-2 text-[11px] text-ink-muted'>
-                  <span
-                    className={
-                      autofillStatus.tone === 'error'
-                        ? 'text-danger'
-                        : autofillStatus.tone === 'success'
-                          ? 'text-accent'
-                          : 'text-ink-muted'
-                    }
-                  >
-                    {autofillStatus.message}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {shouldShowPersistentMailboxError && snapshot.error && (
-              <div className='animate-fade-in px-3 pb-4 sm:px-4'>
-                <div className='space-y-2 rounded-lg border border-danger-border bg-danger-bg px-4 py-3 text-xs text-danger'>
-                  <p>{snapshot.error}</p>
-                  {snapshot.diagnostics && (
-                    <p className='text-[10px] uppercase tracking-[0.16em] text-danger/80'>
-                      {snapshot.diagnostics.command ?? 'mailbox'}
-                      {snapshot.diagnostics.phase ? ` · ${snapshot.diagnostics.phase}` : ''}
-                      {snapshot.diagnostics.errorType ? ` · ${snapshot.diagnostics.errorType}` : ''}
+                ) : (
+                  <div className='flex flex-1 flex-col items-center justify-center gap-2 px-6 py-10 text-center text-ink-muted'>
+                    <Mail className='h-5 w-5 opacity-40' />
+                    <p className='text-xs font-medium text-ink-secondary'>No messages yet</p>
+                    <p className='max-w-[240px] text-[11px] leading-relaxed text-ink-muted'>
+                      Autofill a signup form with your address above, then wait a moment for mail.
                     </p>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             )}
-          </>
-        )}
-        <GithubFooter className='px-3 pb-4 sm:px-4' />
+          </div>
+        </div>
+      ) : (
+        <div
+          ref={scrollRegionRef}
+          className={`flex min-h-0 flex-1 flex-col justify-between overflow-y-auto px-5 py-6 ${
+            isSidepanel ? 'sidepanel-scroll-region' : 'popup-scroll-region'
+          }`}
+        >
+          <div className='animate-fade-in my-auto flex flex-col items-center text-center'>
+            <BrandMark className='h-11 w-11' />
+            <h1 className='mt-4 text-base font-semibold tracking-tight text-ink'>
+              Disposable inbox &amp; autofill
+            </h1>
+            <p className='mt-1.5 max-w-[270px] text-xs leading-relaxed text-ink-secondary'>
+              Create a session-only email to fill signup forms and catch verification links or
+              codes.
+            </p>
+
+            <button
+              className='mt-5 flex h-10 w-full max-w-[280px] cursor-pointer items-center justify-center gap-2 rounded-lg bg-accent px-4 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50'
+              disabled={isBusy || snapshot.status === 'creating'}
+              onClick={() => void runCommand({ type: 'mailbox:create' })}
+              type='button'
+            >
+              <Plus className='h-4 w-4' />
+              {snapshot.status === 'creating' ? 'Creating mailbox…' : 'Create temp email'}
+            </button>
+
+            <div className='mt-5 grid w-full max-w-[280px] grid-cols-2 gap-2 text-left'>
+              <div className='rounded-lg border border-border-dim bg-surface px-3 py-2'>
+                <p className='text-[10px] font-semibold uppercase tracking-wider text-ink-muted'>
+                  1. Generate
+                </p>
+                <p className='mt-0.5 text-[11px] text-ink-secondary'>Disposable Mail.tm inbox</p>
+              </div>
+              <div className='rounded-lg border border-border-dim bg-surface px-3 py-2'>
+                <p className='text-[10px] font-semibold uppercase tracking-wider text-ink-muted'>
+                  2. Autofill
+                </p>
+                <p className='mt-0.5 text-[11px] text-ink-secondary'>Fill forms &amp; OTP codes</p>
+              </div>
+            </div>
+
+            {inlineNotice && (
+              <div
+                aria-live={inlineNotice.tone === 'error' ? 'assertive' : 'polite'}
+                className={`mt-4 w-full max-w-[280px] rounded-lg border px-3 py-2 text-left text-xs ${
+                  inlineNotice.tone === 'error'
+                    ? 'border-danger-border bg-danger-bg text-danger'
+                    : 'border-success-border bg-success-bg text-success'
+                }`}
+                role={inlineNotice.tone === 'error' ? 'alert' : 'status'}
+              >
+                {inlineNotice.message}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className='flex shrink-0 items-center justify-between border-t border-border-dim bg-surface px-3.5 py-2 text-[11px] text-ink-muted'>
+        <span className='truncate tabular-nums'>
+          {snapshot.lastCheckedAt
+            ? `Checked ${formatTimestamp(snapshot.lastCheckedAt)}`
+            : snapshot.status === 'creating'
+              ? 'Creating mailbox…'
+              : 'Session-only'}
+        </span>
+        <GithubFooter />
       </div>
 
       <ConfirmDialog
         cancelLabel='Keep mailbox'
         confirmLabel='Discard'
         confirmTone='danger'
-        description='This deletes the mailbox and all messages. They cannot be recovered.'
-        onCancel={closeDiscardConfirm}
-        onConfirm={() => void confirmDiscardMailbox()}
+        description='This permanently deletes the temporary mailbox and all cached messages.'
+        onCancel={() => setDiscardConfirmOpen(false)}
+        onConfirm={() => {
+          setDiscardConfirmOpen(false);
+          void runCommand({ type: 'mailbox:discard' });
+        }}
         open={discardConfirmOpen}
         title='Discard this email?'
       />

@@ -1,9 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEventHandler, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ChevronDown, ChevronUp, Mail, RotateCcw, Save, Settings, Trash2 } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Mail,
+  RotateCcw,
+  Save,
+  Settings,
+  Trash2,
+} from 'lucide-react';
 
 import '../../src/styles.css';
+import { BrandMark } from '../../src/components/brand-mark';
 import { ConfirmDialog } from '../../src/components/confirm-dialog';
 import { GithubFooter } from '../../src/components/github-footer';
 import {
@@ -25,11 +39,34 @@ import type {
   AutofillSettings,
   AutofillUsageHistoryEntry,
 } from '../../src/features/autofill/types';
+import {
+  copyTextToClipboard,
+  getExtensionUrl,
+  useCopiedFlash,
+} from '../../src/features/email/mailbox-shared';
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
+function areSettingsEqual(left: AutofillSettings, right: AutofillSettings) {
+  return (
+    left.generateAddress === right.generateAddress &&
+    left.enablePasswordAutofill === right.enablePasswordAutofill &&
+    left.savePasswordToUsageHistory === right.savePasswordToUsageHistory &&
+    left.showVerificationAssistPopup === right.showVerificationAssistPopup &&
+    left.saveUsageHistory === right.saveUsageHistory &&
+    left.saveUsageHistoryDetails.name === right.saveUsageHistoryDetails.name &&
+    left.saveUsageHistoryDetails.age === right.saveUsageHistoryDetails.age &&
+    left.saveUsageHistoryDetails.address === right.saveUsageHistoryDetails.address &&
+    left.state === right.state &&
+    left.sex === right.sex &&
+    left.ageMin === right.ageMin &&
+    left.ageMax === right.ageMax
+  );
+}
+
 function OptionsApp() {
   const [settings, setSettings] = useState<AutofillSettings>(DEFAULT_AUTOFILL_SETTINGS);
+  const [savedSettings, setSavedSettings] = useState<AutofillSettings>(DEFAULT_AUTOFILL_SETTINGS);
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [hint, setHint] = useState('');
   const [usageHistory, setUsageHistory] = useState<AutofillUsageHistoryEntry[]>([]);
@@ -38,8 +75,8 @@ function OptionsApp() {
   const [passwordHistoryConfirmOpen, setPasswordHistoryConfirmOpen] = useState(false);
   const [clearHistoryConfirmOpen, setClearHistoryConfirmOpen] = useState(false);
   const statusTimeoutRef = useRef<number | null>(null);
-  const mailboxUrl = chrome.runtime.getURL('mailbox.html');
-  const settingsUrl = chrome.runtime.getURL('options.html');
+  const mailboxUrl = getExtensionUrl('mailbox.html');
+  const settingsUrl = getExtensionUrl('options.html');
 
   function clearStatusTimeout() {
     if (statusTimeoutRef.current !== null) {
@@ -52,6 +89,7 @@ function OptionsApp() {
     clearStatusTimeout();
     statusTimeoutRef.current = window.setTimeout(() => {
       setSaveState('idle');
+      setHint('');
       statusTimeoutRef.current = null;
     }, delayMs);
   }
@@ -63,6 +101,7 @@ function OptionsApp() {
       .then((loaded) => {
         if (mounted) {
           setSettings(loaded);
+          setSavedSettings(loaded);
           setHint('');
         }
       })
@@ -114,32 +153,11 @@ function OptionsApp() {
   }, [settings.saveUsageHistory]);
 
   const canSave = useMemo(() => isAutofillAgeRangeValid(settings), [settings]);
+  const isDirty = useMemo(
+    () => !areSettingsEqual(settings, savedSettings),
+    [settings, savedSettings],
+  );
   const ageHasError = !canSave && Boolean(settings.ageMin || settings.ageMax);
-  const hasSavedNameDetails = useMemo(
-    () => usageHistory.some((entry) => Boolean(entry.firstName || entry.lastName)),
-    [usageHistory],
-  );
-  const hasSavedAgeDetails = useMemo(
-    () => usageHistory.some((entry) => entry.age > 0),
-    [usageHistory],
-  );
-  const hasSavedAddressDetails = useMemo(
-    () =>
-      usageHistory.some((entry) =>
-        Boolean(
-          entry.addressLine1 || entry.addressLine2 || entry.city || entry.state || entry.postalCode,
-        ),
-      ),
-    [usageHistory],
-  );
-  const hasSavedPasswordDetails = useMemo(
-    () => usageHistory.some((entry) => Boolean(entry.password)),
-    [usageHistory],
-  );
-  const showNameColumn = settings.saveUsageHistoryDetails.name || hasSavedNameDetails;
-  const showAgeColumn = settings.saveUsageHistoryDetails.age || hasSavedAgeDetails;
-  const showAddressColumn = settings.saveUsageHistoryDetails.address || hasSavedAddressDetails;
-  const showPasswordColumn = settings.savePasswordToUsageHistory || hasSavedPasswordDetails;
 
   async function persistSettings(
     next: AutofillSettings,
@@ -157,6 +175,7 @@ function OptionsApp() {
 
     try {
       await setStoredAutofillSettings(next);
+      setSavedSettings(next);
       setSaveState('saved');
       setHint(successHint);
       scheduleIdleStatus(idleDelay);
@@ -173,7 +192,7 @@ function OptionsApp() {
       return;
     }
 
-    await persistSettings(settings, 'Saved to browser storage.', 'Could not save settings.', 1800);
+    await persistSettings(settings, 'Saved to browser storage.', 'Could not save settings.', 2000);
   }
 
   async function resetSettings() {
@@ -188,9 +207,10 @@ function OptionsApp() {
 
     try {
       await setStoredAutofillSettings(DEFAULT_AUTOFILL_SETTINGS);
+      setSavedSettings(DEFAULT_AUTOFILL_SETTINGS);
       setSaveState('saved');
       setHint('Reset to defaults.');
-      scheduleIdleStatus(1200);
+      scheduleIdleStatus(1600);
     } catch {
       setSettings(previousSettings);
       setSaveState('error');
@@ -208,7 +228,7 @@ function OptionsApp() {
       setUsageHistory([]);
       setSaveState('saved');
       setHint('Usage history cleared.');
-      scheduleIdleStatus(1200);
+      scheduleIdleStatus(1600);
     } catch {
       setSaveState('error');
       setHint('Could not clear usage history.');
@@ -219,20 +239,17 @@ function OptionsApp() {
     clearStatusTimeout();
     setHint('');
 
-    let previousEntries: AutofillUsageHistoryEntry[] = [];
-    let nextEntries: AutofillUsageHistoryEntry[] = [];
+    const previousEntries = usageHistory;
+    const nextEntries = usageHistory.filter((entry) => entry.id !== id);
 
-    setUsageHistory((current) => {
-      previousEntries = current;
-      nextEntries = current.filter((entry) => entry.id !== id);
-      return nextEntries;
-    });
+    setUsageHistory(nextEntries);
     setSaveState('saving');
 
     try {
       await setStoredAutofillUsageHistory(nextEntries);
       setSaveState('saved');
-      scheduleIdleStatus(1200);
+      setHint('History entry deleted.');
+      scheduleIdleStatus(1400);
     } catch {
       setUsageHistory(previousEntries);
       setSaveState('error');
@@ -246,7 +263,11 @@ function OptionsApp() {
       return;
     }
 
-    setSettings((current) => ({ ...current, enablePasswordAutofill: next }));
+    setSettings((current) => ({
+      ...current,
+      enablePasswordAutofill: next,
+      savePasswordToUsageHistory: next ? current.savePasswordToUsageHistory : false,
+    }));
   }
 
   function confirmPasswordAutofill() {
@@ -269,88 +290,68 @@ function OptionsApp() {
   }
 
   return (
-    <main className='min-h-screen bg-void px-5 py-6 font-body text-ink antialiased sm:px-6 sm:py-8'>
-      <div className='mx-auto flex w-full max-w-3xl flex-col'>
-        <header className='animate-fade-in px-1 pb-4 sm:px-0'>
-          <div className='flex min-h-14 flex-wrap items-center justify-between gap-4 border-b border-border-dim pb-4'>
-            <div className='flex min-w-0 items-center gap-3'>
-              <div className='flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-white'>
-                <Settings className='h-4 w-4' />
-              </div>
-              <div>
-                <p className='text-lg font-semibold tracking-tight text-ink'>SudoFill Settings</p>
-                <p className='text-xs text-ink-muted'>
-                  Adjust autofill defaults used by the popup and sidebar
-                </p>
-              </div>
-            </div>
-            <nav className='flex items-center gap-1 rounded-lg border border-border-dim bg-surface-raised p-1'>
-              <a
-                className='inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink'
-                href={mailboxUrl}
-              >
-                <Mail className='h-4 w-4' />
-                Mailbox
-              </a>
-              <a
-                className='inline-flex items-center gap-2 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white'
-                href={settingsUrl}
-              >
-                <Settings className='h-4 w-4' />
-                Settings
-              </a>
-            </nav>
-          </div>
-          <p className='mt-3 max-w-2xl text-sm leading-relaxed text-ink-secondary'>
-            Tune the generated profile used by SudoFill autofill. Keep it broad for flexibility, or
-            narrow it just enough for your workflow.
-          </p>
-        </header>
+    <main className='min-h-screen bg-void font-sans text-ink antialiased'>
+      <header className='sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-border-dim bg-surface/95 px-5 backdrop-blur-xs'>
+        <div className='flex min-w-0 items-center gap-3'>
+          <BrandMark className='h-7 w-7 shrink-0' />
+          <span className='truncate text-sm font-semibold tracking-tight text-ink'>SudoFill</span>
+        </div>
 
-        <section
-          className='animate-fade-in overflow-hidden rounded-xl border border-border bg-surface shadow-[0_18px_60px_rgba(0,0,0,0.22)]'
-          style={{ animationDelay: '60ms' }}
+        <nav
+          aria-label='Primary navigation'
+          className='flex items-center gap-1 rounded-lg border border-border-dim bg-void p-1'
         >
-          <div className='border-b border-border-dim bg-[linear-gradient(135deg,rgba(239,75,75,0.12),transparent_55%)] px-4 py-3 sm:px-5'>
-            <p className='text-[10px] font-semibold uppercase tracking-[0.22em] text-ink-muted'>
-              Autofill defaults
-            </p>
-            <p className='mt-1 text-sm leading-relaxed text-ink-secondary'>
-              These values shape the identity details SudoFill generates when filling a form.
-            </p>
+          <a
+            className='inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface hover:text-ink'
+            href={mailboxUrl}
+          >
+            <Mail className='h-3.5 w-3.5' />
+            Mailbox
+          </a>
+          <a
+            className='inline-flex items-center gap-1.5 rounded-md bg-surface-raised px-3 py-1 text-xs font-semibold text-ink'
+            href={settingsUrl}
+          >
+            <Settings className='h-3.5 w-3.5 text-accent' />
+            Settings
+          </a>
+        </nav>
+
+        <div className='hidden text-xs text-ink-muted sm:block'>Extension preferences</div>
+      </header>
+
+      <div className='mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-6 sm:px-6 sm:py-8'>
+        <div>
+          <h1 className='text-xl font-semibold tracking-tight text-ink'>Autofill &amp; Security</h1>
+          <p className='mt-1 text-sm text-ink-secondary'>
+            Tune the identity details generated when filling signup forms and manage local history.
+          </p>
+        </div>
+
+        <section className='overflow-hidden rounded-xl border border-border bg-surface'>
+          <div className='border-b border-border-dim px-5 py-3.5'>
+            <h2 className='text-xs font-semibold uppercase tracking-wider text-ink-muted'>
+              Identity profile
+            </h2>
           </div>
 
           <div className='divide-y divide-border-dim'>
-            <SettingSection
-              description='Generate street, city, state, and postal details for forms that ask for a mailing address.'
+            <SettingRow
+              description='Generate street, city, state, and postal details for mailing address fields.'
               title='Generated address'
             >
               <ToggleField
+                ariaLabel='Generated address'
                 checked={settings.generateAddress}
                 onChange={(checked) =>
                   setSettings((current) => ({ ...current, generateAddress: checked }))
                 }
               />
-            </SettingSection>
+            </SettingRow>
 
-            <SettingSection
-              description='Fill password fields with a generated password.'
-              title='Password autofill'
-            >
-              <div className='space-y-3'>
-                <ToggleField
-                  checked={settings.enablePasswordAutofill}
-                  onChange={handlePasswordAutofillToggle}
-                />
-                <div className='rounded-lg border border-danger-border bg-danger-bg px-3 py-2 text-xs leading-relaxed text-danger'>
-                  Generated passwords stay local and are not encrypted.
-                </div>
-              </div>
-            </SettingSection>
-
-            <SettingSection
-              description='Restrict generated profiles to a specific state when a form asks for one.'
-              title='State'
+            <SettingRow
+              description='Prefer a specific US state when a form asks for location details.'
+              title='Preferred state'
             >
               <SelectField
                 ariaLabel='State'
@@ -365,13 +366,13 @@ function OptionsApp() {
                   </option>
                 ))}
               </SelectField>
-            </SettingSection>
+            </SettingRow>
 
-            <SettingSection
-              description='Leave blank to keep age flexible, or set a small range to avoid outliers.'
+            <SettingRow
+              description='Leave blank for a broad range, or constrain min/max age (18–99).'
               title='Age range'
             >
-              <div className='grid grid-cols-2 gap-3'>
+              <div className='grid grid-cols-2 gap-2.5'>
                 <AgeField
                   fallbackValue={18}
                   invalid={ageHasError}
@@ -393,11 +394,11 @@ function OptionsApp() {
                   value={settings.ageMax}
                 />
               </div>
-            </SettingSection>
+            </SettingRow>
 
-            <SettingSection
-              description='Bias generated names and profile data toward a sex when the site needs one.'
-              title='Sex'
+            <SettingRow
+              description='Bias generated names and profile values when a site asks for sex.'
+              title='Profile sex'
             >
               <SelectField
                 ariaLabel='Sex'
@@ -415,293 +416,217 @@ function OptionsApp() {
                   </option>
                 ))}
               </SelectField>
-            </SettingSection>
+            </SettingRow>
+          </div>
+        </section>
 
-            <SettingSection
-              description='Show a popup when verification assistance is available for a page.'
-              title='Verification popup'
+        <section className='overflow-hidden rounded-xl border border-border bg-surface'>
+          <div className='border-b border-border-dim px-5 py-3.5'>
+            <h2 className='text-xs font-semibold uppercase tracking-wider text-ink-muted'>
+              Verification &amp; passwords
+            </h2>
+          </div>
+
+          <div className='divide-y divide-border-dim'>
+            <SettingRow
+              description='Display an unobtrusive toast on matching pages when verification links or codes arrive.'
+              title='Verification assist popup'
             >
               <ToggleField
+                ariaLabel='Verification popup'
                 checked={settings.showVerificationAssistPopup}
                 onChange={(checked) =>
                   setSettings((current) => ({ ...current, showVerificationAssistPopup: checked }))
                 }
               />
-            </SettingSection>
+            </SettingRow>
 
-            <SettingSection
-              description='Store local autofill usage history so you can review what was filled later.'
-              title='Save usage history'
+            <SettingRow
+              description='Fill password fields with a random password on signup forms.'
+              title='Password autofill'
             >
-              <div className='space-y-3'>
-                <ToggleField
-                  checked={settings.saveUsageHistory}
-                  onChange={(checked) =>
-                    setSettings((current) => ({ ...current, saveUsageHistory: checked }))
-                  }
-                />
-
-                {settings.saveUsageHistory ? (
-                  <div className='space-y-3 rounded-xl border border-border-dim bg-surface-raised/60 p-3'>
-                    <div className='space-y-1'>
-                      <p className='text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-muted'>
-                        Extra details
-                      </p>
-                      <p className='text-sm leading-relaxed text-ink-secondary'>
-                        Choose which richer autofill fields to keep with each history entry.
-                      </p>
-                    </div>
-
-                    <div className='space-y-3 rounded-lg border border-border-dim bg-surface px-3 py-3'>
-                      <DetailToggleRow
-                        checked={settings.savePasswordToUsageHistory}
-                        description={
-                          settings.enablePasswordAutofill
-                            ? 'Store generated passwords in history entries.'
-                            : 'Turn on password autofill first.'
-                        }
-                        disabled={!settings.enablePasswordAutofill}
-                        title='Password history'
-                        onChange={handlePasswordHistoryToggle}
-                      />
-                      <div className='rounded-lg border border-danger-border bg-danger-bg px-3 py-2 text-xs leading-relaxed text-danger'>
-                        Saved passwords stay local and are not encrypted.
-                      </div>
-                    </div>
-
-                    <div className='grid gap-2'>
-                      <DetailToggleRow
-                        checked={settings.saveUsageHistoryDetails.name}
-                        description='Store first and last name.'
-                        title='Name details'
-                        onChange={(checked) =>
-                          setSettings((current) => ({
-                            ...current,
-                            saveUsageHistoryDetails: {
-                              ...current.saveUsageHistoryDetails,
-                              name: checked,
-                            },
-                          }))
-                        }
-                      />
-                      <DetailToggleRow
-                        checked={settings.saveUsageHistoryDetails.age}
-                        description='Store the generated age.'
-                        title='Age details'
-                        onChange={(checked) =>
-                          setSettings((current) => ({
-                            ...current,
-                            saveUsageHistoryDetails: {
-                              ...current.saveUsageHistoryDetails,
-                              age: checked,
-                            },
-                          }))
-                        }
-                      />
-                      <DetailToggleRow
-                        checked={settings.saveUsageHistoryDetails.address}
-                        description='Store the generated address fields.'
-                        title='Address details'
-                        onChange={(checked) =>
-                          setSettings((current) => ({
-                            ...current,
-                            saveUsageHistoryDetails: {
-                              ...current.saveUsageHistoryDetails,
-                              address: checked,
-                            },
-                          }))
-                        }
-                      />
-                    </div>
-                  </div>
-                ) : null}
-
-                <p className='text-sm leading-relaxed text-ink-secondary'>
-                  History stays in browser storage on this device and is not encrypted. Uninstalling
-                  the extension removes that local browser storage.
+              <div className='space-y-2.5'>
+                <div className='flex items-center justify-end'>
+                  <ToggleField
+                    ariaLabel='Password autofill'
+                    checked={settings.enablePasswordAutofill}
+                    onChange={handlePasswordAutofillToggle}
+                  />
+                </div>
+                <p className='rounded-lg border border-warning-border bg-warning-bg px-3 py-2 text-xs leading-relaxed text-warning'>
+                  Generated passwords stay local and are not encrypted.
                 </p>
               </div>
-            </SettingSection>
-          </div>
-
-          <div className='flex flex-col gap-3 border-t border-border-dim bg-surface-raised px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5'>
-            <div className='space-y-0.5'>
-              <p className='text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-muted'>
-                Status
-              </p>
-              <p className={`text-sm ${canSave ? 'text-ink-secondary' : 'text-danger'}`}>
-                {hint || (canSave ? 'Ready to save.' : 'Fix the age range before saving.')}
-              </p>
-            </div>
-
-            <div className='flex gap-2'>
-              <button
-                className='inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-ink-secondary transition-colors hover:border-accent/40 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
-                disabled={saveState === 'saving'}
-                onClick={() => void resetSettings()}
-                type='button'
-              >
-                <RotateCcw className='h-3.5 w-3.5' />
-                Reset
-              </button>
-              <button
-                className='inline-flex cursor-pointer items-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50'
-                disabled={saveState === 'saving' || !canSave}
-                onClick={() => void saveSettings()}
-                type='button'
-              >
-                <Save className='h-3.5 w-3.5' />
-                {saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? 'Saved' : 'Save'}
-              </button>
-            </div>
+            </SettingRow>
           </div>
         </section>
 
-        {settings.saveUsageHistory ? (
-          <section
-            className='animate-fade-in mt-4 overflow-hidden rounded-xl border border-border bg-surface shadow-[0_18px_60px_rgba(0,0,0,0.18)]'
-            style={{ animationDelay: '120ms' }}
-          >
-            <div className='flex flex-wrap items-start justify-between gap-4 border-b border-border-dim bg-[linear-gradient(135deg,rgba(239,75,75,0.1),transparent_55%)] px-4 py-3 sm:px-5'>
-              <div>
-                <p className='text-[10px] font-semibold uppercase tracking-[0.22em] text-ink-muted'>
-                  Usage history
+        <section className='overflow-hidden rounded-xl border border-border bg-surface'>
+          <div className='flex flex-wrap items-center justify-between gap-3 border-b border-border-dim px-5 py-3.5'>
+            <div>
+              <h2 className='text-xs font-semibold uppercase tracking-wider text-ink-muted'>
+                Usage history
+              </h2>
+              <p className='mt-0.5 text-xs text-ink-secondary'>
+                Optional local log of generated signup profiles on this device (unencrypted).
+              </p>
+            </div>
+            <ToggleField
+              ariaLabel='Save usage history'
+              checked={settings.saveUsageHistory}
+              onChange={(checked) =>
+                setSettings((current) => ({ ...current, saveUsageHistory: checked }))
+              }
+            />
+          </div>
+
+          {settings.saveUsageHistory ? (
+            <div className='divide-y divide-border-dim'>
+              <div className='space-y-3 bg-surface-raised/40 px-5 py-4'>
+                <p className='text-[11px] font-medium uppercase tracking-wider text-ink-muted'>
+                  Fields stored per entry
                 </p>
-                <p className='mt-1 text-sm leading-relaxed text-ink-secondary'>
-                  Review locally saved autofill entries and remove anything you no longer need.
-                </p>
+
+                <div className='grid gap-2 sm:grid-cols-2'>
+                  <DetailToggleRow
+                    checked={settings.saveUsageHistoryDetails.name}
+                    description='Store first and last name.'
+                    title='Name details'
+                    onChange={(checked) =>
+                      setSettings((current) => ({
+                        ...current,
+                        saveUsageHistoryDetails: {
+                          ...current.saveUsageHistoryDetails,
+                          name: checked,
+                        },
+                      }))
+                    }
+                  />
+                  <DetailToggleRow
+                    checked={settings.saveUsageHistoryDetails.age}
+                    description='Store generated age.'
+                    title='Age details'
+                    onChange={(checked) =>
+                      setSettings((current) => ({
+                        ...current,
+                        saveUsageHistoryDetails: {
+                          ...current.saveUsageHistoryDetails,
+                          age: checked,
+                        },
+                      }))
+                    }
+                  />
+                  <DetailToggleRow
+                    checked={settings.saveUsageHistoryDetails.address}
+                    description='Store street, city, state, postal.'
+                    title='Address details'
+                    onChange={(checked) =>
+                      setSettings((current) => ({
+                        ...current,
+                        saveUsageHistoryDetails: {
+                          ...current.saveUsageHistoryDetails,
+                          address: checked,
+                        },
+                      }))
+                    }
+                  />
+                  <DetailToggleRow
+                    checked={settings.savePasswordToUsageHistory}
+                    description={
+                      settings.enablePasswordAutofill
+                        ? 'Store passwords unencrypted locally.'
+                        : 'Enable password autofill first.'
+                    }
+                    disabled={!settings.enablePasswordAutofill}
+                    title='Password history'
+                    onChange={handlePasswordHistoryToggle}
+                  />
+                </div>
               </div>
 
-              <div className='flex items-center gap-2'>
-                <span className='rounded-full border border-border-dim bg-surface-raised px-3 py-1 text-xs font-medium text-ink-secondary'>
-                  {usageHistory.length} {usageHistory.length === 1 ? 'entry' : 'entries'}
-                </span>
-                <button
-                  className='inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-ink-secondary transition-colors hover:border-accent/40 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
-                  disabled={usageHistory.length === 0 || saveState === 'saving'}
-                  onClick={() => setClearHistoryConfirmOpen(true)}
-                  type='button'
-                >
-                  Clear history
-                </button>
+              <div className='px-5 py-4'>
+                <div className='mb-3 flex flex-wrap items-center justify-between gap-2'>
+                  <span className='text-xs font-medium text-ink-secondary tabular-nums'>
+                    {usageHistory.length} saved {usageHistory.length === 1 ? 'entry' : 'entries'}
+                  </span>
+                  <button
+                    className='inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface-raised px-2.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-danger-border hover:bg-danger-bg hover:text-danger disabled:cursor-not-allowed disabled:opacity-40'
+                    disabled={usageHistory.length === 0 || saveState === 'saving'}
+                    onClick={() => setClearHistoryConfirmOpen(true)}
+                    type='button'
+                  >
+                    <Trash2 className='h-3.5 w-3.5' />
+                    Clear all
+                  </button>
+                </div>
+
+                {usageHistoryState === 'loading' ? (
+                  <div className='rounded-lg border border-dashed border-border-dim bg-void/50 px-4 py-8 text-center text-xs text-ink-muted'>
+                    Loading history…
+                  </div>
+                ) : usageHistoryState === 'error' ? (
+                  <div className='rounded-lg border border-danger-border bg-danger-bg px-4 py-8 text-center text-xs text-danger'>
+                    Could not load usage history.
+                  </div>
+                ) : usageHistory.length === 0 ? (
+                  <div className='rounded-lg border border-dashed border-border-dim bg-void/50 px-4 py-8 text-center text-xs text-ink-muted'>
+                    No saved history entries yet.
+                  </div>
+                ) : (
+                  <div className='divide-y divide-border-dim overflow-hidden rounded-lg border border-border-dim bg-void/60'>
+                    {usageHistory.map((entry) => (
+                      <HistoryEntryRow
+                        key={entry.id}
+                        disabled={saveState === 'saving'}
+                        entry={entry}
+                        onDelete={() => void deleteUsageHistoryEntry(entry.id)}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
+          ) : null}
+        </section>
 
-            <div className='px-4 py-4 sm:px-5'>
-              {usageHistoryState === 'loading' ? (
-                <div className='rounded-lg border border-dashed border-border-dim bg-surface-raised/60 px-4 py-10 text-center text-sm text-ink-secondary'>
-                  Loading history…
-                </div>
-              ) : usageHistoryState === 'error' ? (
-                <div className='rounded-lg border border-dashed border-danger-border bg-danger/10 px-4 py-10 text-center text-sm text-danger'>
-                  Could not load usage history.
-                </div>
-              ) : usageHistory.length === 0 ? (
-                <div className='rounded-lg border border-dashed border-border-dim bg-surface-raised/60 px-4 py-10 text-center text-sm text-ink-secondary'>
-                  No saved history yet.
-                </div>
-              ) : (
-                <div className='overflow-x-auto rounded-xl border border-border-dim bg-surface-raised/70'>
-                  <table className='min-w-[1080px] w-full border-separate border-spacing-0 text-left text-sm'>
-                    <thead className='bg-surface-raised/90 text-[10px] font-semibold uppercase tracking-[0.18em] text-ink-muted'>
-                      <tr>
-                        <th className='px-4 py-3'>Site</th>
-                        <th className='px-4 py-3'>Email</th>
-                        <th className='px-4 py-3'>Username</th>
-                        {showNameColumn ? <th className='px-4 py-3'>First name</th> : null}
-                        {showNameColumn ? <th className='px-4 py-3'>Last name</th> : null}
-                        {showAgeColumn ? <th className='px-4 py-3'>Age</th> : null}
-                        {showAddressColumn ? <th className='px-4 py-3'>Address</th> : null}
-                        {showPasswordColumn ? <th className='px-4 py-3'>Password</th> : null}
-                        <th className='px-4 py-3'>Saved</th>
-                        <th className='px-4 py-3 text-right'>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className='divide-y divide-border-dim'>
-                      {usageHistory.map((entry) => (
-                        <tr
-                          key={entry.id}
-                          className='align-top transition-colors hover:bg-surface-hover/60'
-                        >
-                          <td className='px-4 py-4'>
-                            <div className='space-y-1'>
-                              <p className='font-medium text-ink'>{entry.siteHostname}</p>
-                              <a
-                                className='block max-w-[260px] truncate text-xs text-ink-muted transition-colors hover:text-accent'
-                                href={entry.siteUrl}
-                                rel='noreferrer'
-                                target='_blank'
-                              >
-                                {entry.siteUrl}
-                              </a>
-                            </div>
-                          </td>
-                          <td className='px-4 py-4 text-ink-secondary'>
-                            <span className='block max-w-[220px] truncate font-medium text-ink'>
-                              {entry.email}
-                            </span>
-                          </td>
-                          <td className='px-4 py-4 text-ink-secondary'>
-                            <span className='block max-w-[180px] truncate'>
-                              {entry.username && entry.username !== entry.email
-                                ? entry.username
-                                : '—'}
-                            </span>
-                          </td>
-                          {showNameColumn ? (
-                            <td className='px-4 py-4 text-ink-secondary'>
-                              {entry.firstName || '—'}
-                            </td>
-                          ) : null}
-                          {showNameColumn ? (
-                            <td className='px-4 py-4 text-ink-secondary'>
-                              {entry.lastName || '—'}
-                            </td>
-                          ) : null}
-                          {showAgeColumn ? (
-                            <td className='px-4 py-4 text-ink-secondary'>
-                              {entry.age > 0 ? entry.age : '—'}
-                            </td>
-                          ) : null}
-                          {showAddressColumn ? (
-                            <td className='px-4 py-4 text-ink-secondary'>
-                              <span className='block min-w-[220px] whitespace-pre-line'>
-                                {formatHistoryAddress(entry) || '—'}
-                              </span>
-                            </td>
-                          ) : null}
-                          {showPasswordColumn ? (
-                            <td className='px-4 py-4 text-ink-secondary'>
-                              <span className='block max-w-[220px] truncate font-mono text-xs'>
-                                {entry.password || '—'}
-                              </span>
-                            </td>
-                          ) : null}
-                          <td className='px-4 py-4 text-ink-secondary'>
-                            {formatHistoryTimestamp(entry.createdAt)}
-                          </td>
-                          <td className='px-4 py-4 text-right'>
-                            <button
-                              className='inline-flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-ink-secondary transition-colors hover:border-danger-border hover:text-danger disabled:cursor-not-allowed disabled:opacity-40'
-                              disabled={saveState === 'saving'}
-                              onClick={() => void deleteUsageHistoryEntry(entry.id)}
-                              type='button'
-                            >
-                              <Trash2 className='h-3.5 w-3.5' />
-                              Delete
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </section>
-        ) : null}
+        <div className='sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface/95 px-4 py-3 shadow-[0_12px_32px_rgba(0,0,0,0.45)] backdrop-blur-xs'>
+          <div className='min-w-0 text-xs'>
+            {!canSave ? (
+              <span className='font-medium text-danger'>Fix the age range (18–99) to save.</span>
+            ) : saveState === 'error' ? (
+              <span className='font-medium text-danger'>{hint || 'Could not save settings.'}</span>
+            ) : saveState === 'saved' && hint ? (
+              <span className='font-medium text-success'>{hint}</span>
+            ) : isDirty ? (
+              <span className='font-medium text-warning'>Unsaved changes</span>
+            ) : (
+              <span className='text-ink-muted'>All changes saved</span>
+            )}
+          </div>
 
-        <GithubFooter className='mt-5' />
+          <div className='flex items-center gap-2'>
+            <button
+              className='inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface-raised px-3 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
+              disabled={saveState === 'saving'}
+              onClick={() => void resetSettings()}
+              type='button'
+            >
+              <RotateCcw className='h-3.5 w-3.5' />
+              Reset defaults
+            </button>
+            <button
+              className='inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40'
+              disabled={saveState === 'saving' || !canSave || !isDirty}
+              onClick={() => void saveSettings()}
+              type='button'
+            >
+              <Save className='h-3.5 w-3.5' />
+              {saveState === 'saving' ? 'Saving…' : 'Save changes'}
+            </button>
+          </div>
+        </div>
+
+        <GithubFooter className='pb-2' />
       </div>
 
       <ConfirmDialog
@@ -722,7 +647,7 @@ function OptionsApp() {
         cancelLabel='Keep off'
         confirmLabel='Turn on'
         confirmTone='primary'
-        description='SudoFill will generate passwords for supported signup forms. They stay local and are not encrypted or particularly safe.'
+        description='SudoFill will generate passwords for supported signup forms. They stay local and are not encrypted.'
         onCancel={() => setPasswordAutofillConfirmOpen(false)}
         onConfirm={confirmPasswordAutofill}
         open={passwordAutofillConfirmOpen}
@@ -743,7 +668,148 @@ function OptionsApp() {
   );
 }
 
-function SettingSection({
+function HistoryEntryRow({
+  entry,
+  disabled,
+  onDelete,
+}: {
+  entry: AutofillUsageHistoryEntry;
+  disabled: boolean;
+  onDelete: () => void;
+}) {
+  const [showPassword, setShowPassword] = useState(false);
+  const { copied: emailCopied, flash: flashEmail } = useCopiedFlash();
+  const { copied: passwordCopied, flash: flashPassword } = useCopiedFlash();
+
+  const address = formatHistoryAddress(entry);
+  const fullName = [entry.firstName, entry.lastName].filter(Boolean).join(' ') || entry.fullName;
+
+  async function handleCopyEmail() {
+    try {
+      await copyTextToClipboard(entry.email);
+      flashEmail();
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
+  async function handleCopyPassword() {
+    if (!entry.password) return;
+    try {
+      await copyTextToClipboard(entry.password);
+      flashPassword();
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
+  return (
+    <div className='flex flex-col gap-2.5 p-3.5 sm:flex-row sm:items-start sm:justify-between'>
+      <div className='min-w-0 flex-1 space-y-2'>
+        <div className='flex flex-wrap items-center gap-x-2.5 gap-y-1'>
+          <a
+            className='inline-flex items-center gap-1 text-xs font-semibold text-ink transition-colors hover:text-accent'
+            href={entry.siteUrl}
+            rel='noreferrer noopener'
+            target='_blank'
+          >
+            {entry.siteHostname}
+            <ExternalLink className='h-3 w-3 text-ink-muted' />
+          </a>
+          <span className='text-[11px] text-ink-muted tabular-nums'>
+            {formatHistoryTimestamp(entry.createdAt)}
+          </span>
+        </div>
+
+        <div className='flex flex-wrap items-center gap-1.5'>
+          <button
+            className={`inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-xs transition-colors ${
+              emailCopied
+                ? 'border-success-border bg-success-bg text-success'
+                : 'border-border bg-surface text-ink-secondary hover:bg-surface-hover hover:text-ink'
+            }`}
+            onClick={() => void handleCopyEmail()}
+            title='Copy email'
+            type='button'
+          >
+            <span className='truncate'>{entry.email}</span>
+            {emailCopied ? (
+              <Check className='h-3 w-3 shrink-0' />
+            ) : (
+              <Copy className='h-3 w-3 shrink-0' />
+            )}
+          </button>
+
+          {entry.username && entry.username !== entry.email && (
+            <span className='rounded-md border border-border-dim bg-surface px-2 py-1 text-xs text-ink-secondary'>
+              @{entry.username}
+            </span>
+          )}
+
+          {fullName && (
+            <span className='rounded-md border border-border-dim bg-surface px-2 py-1 text-xs text-ink-secondary'>
+              {fullName}
+            </span>
+          )}
+
+          {entry.age > 0 && (
+            <span className='rounded-md border border-border-dim bg-surface px-2 py-1 text-xs text-ink-secondary tabular-nums'>
+              Age {entry.age}
+            </span>
+          )}
+        </div>
+
+        {address && (
+          <p className='text-[11px] leading-relaxed text-ink-muted'>
+            {address.replace(/\n/g, ', ')}
+          </p>
+        )}
+
+        {entry.password && (
+          <div className='flex flex-wrap items-center gap-1.5'>
+            <span className='inline-flex items-center rounded-md border border-border-dim bg-surface px-2 py-1 font-mono text-xs text-ink-secondary'>
+              {showPassword ? entry.password : '••••••••••••'}
+            </span>
+            <button
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              className='inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-border-dim bg-surface text-ink-muted transition-colors hover:text-ink'
+              onClick={() => setShowPassword((value) => !value)}
+              type='button'
+            >
+              {showPassword ? <EyeOff className='h-3 w-3' /> : <Eye className='h-3 w-3' />}
+            </button>
+            <button
+              aria-label='Copy password'
+              className={`inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                passwordCopied
+                  ? 'border-success-border bg-success-bg text-success'
+                  : 'border-border-dim bg-surface text-ink-secondary hover:text-ink'
+              }`}
+              onClick={() => void handleCopyPassword()}
+              type='button'
+            >
+              {passwordCopied ? <Check className='h-3 w-3' /> : <Copy className='h-3 w-3' />}
+              {passwordCopied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+        )}
+      </div>
+
+      <button
+        aria-label={`Delete entry for ${entry.siteHostname}`}
+        className='inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center self-end rounded-md border border-border-dim bg-surface text-ink-muted transition-colors hover:border-danger-border hover:bg-danger-bg hover:text-danger disabled:cursor-not-allowed disabled:opacity-40 sm:self-start'
+        disabled={disabled}
+        onClick={onDelete}
+        title='Delete entry'
+        type='button'
+      >
+        <Trash2 className='h-3.5 w-3.5' />
+      </button>
+    </div>
+  );
+}
+
+function SettingRow({
   title,
   description,
   children,
@@ -753,12 +819,12 @@ function SettingSection({
   children: ReactNode;
 }) {
   return (
-    <div className='grid gap-4 px-4 py-4 sm:px-5 sm:py-5 md:grid-cols-[1fr_auto] md:items-start'>
-      <div className='space-y-1'>
-        <h2 className='text-sm font-semibold text-ink sm:text-base'>{title}</h2>
-        <p className='max-w-md text-sm leading-relaxed text-ink-secondary'>{description}</p>
+    <div className='grid gap-3 px-5 py-4 md:grid-cols-[1fr_240px] md:items-start md:gap-6'>
+      <div className='space-y-0.5'>
+        <h3 className='text-sm font-medium text-ink'>{title}</h3>
+        <p className='max-w-md text-xs leading-relaxed text-ink-secondary'>{description}</p>
       </div>
-      <div className='md:min-w-64'>{children}</div>
+      <div className='flex flex-col items-start md:items-end [&>*]:w-full'>{children}</div>
     </div>
   );
 }
@@ -775,16 +841,16 @@ function SelectField({
   children: ReactNode;
 }) {
   return (
-    <div className='relative'>
+    <div className='relative w-full'>
       <select
         aria-label={ariaLabel}
-        className='w-full appearance-none rounded-lg border border-border bg-surface px-3 py-2.5 pr-10 text-sm text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-accent/50 focus:ring-2 focus:ring-accent/20'
+        className='h-9 w-full cursor-pointer appearance-none rounded-lg border border-border bg-void px-3 pr-9 text-xs font-medium text-ink outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/20'
         onChange={onChange}
         value={value}
       >
         {children}
       </select>
-      <ChevronDown className='pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted' />
+      <ChevronDown className='pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted' />
     </div>
   );
 }
@@ -821,18 +887,18 @@ function AgeField({
 
   return (
     <label className='block'>
-      <span className='mb-1.5 block text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-muted'>
+      <span className='mb-1 block text-[10px] font-medium uppercase tracking-wider text-ink-muted'>
         {label}
       </span>
       <div
-        className={`flex items-center gap-1 rounded-lg border bg-surface px-2 py-2.5 transition-colors ${
+        className={`flex h-9 items-center gap-1 rounded-lg border bg-void pl-2.5 pr-1 transition-colors ${
           invalid
             ? 'border-danger-border focus-within:ring-2 focus-within:ring-danger/20'
-            : 'border-border focus-within:border-accent/50 focus-within:ring-2 focus-within:ring-accent/20'
+            : 'border-border focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20'
         }`}
       >
         <input
-          className='min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-muted'
+          className='min-w-0 flex-1 bg-transparent text-xs font-medium text-ink outline-none placeholder:text-ink-muted tabular-nums'
           inputMode='numeric'
           onChange={(event) => onChange(event.target.value.replace(/\D/g, ''))}
           pattern='[0-9]*'
@@ -840,24 +906,24 @@ function AgeField({
           type='text'
           value={value}
         />
-        <div className='flex flex-col overflow-hidden rounded-md border border-border-dim bg-surface-raised'>
+        <div className='flex flex-col overflow-hidden rounded border border-border-dim bg-surface'>
           <button
             aria-label={`Increase ${label.toLowerCase()}`}
-            className='grid h-5 w-6 place-items-center text-ink-muted transition-colors hover:bg-accent/10 hover:text-accent disabled:cursor-not-allowed disabled:opacity-35'
+            className='grid h-3.5 w-5 cursor-pointer place-items-center text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-35'
             disabled={Number.isFinite(current) ? current >= max : false}
             onClick={() => stepAge(1)}
             type='button'
           >
-            <ChevronUp className='h-3 w-3' />
+            <ChevronUp className='h-2.5 w-2.5' />
           </button>
           <button
             aria-label={`Decrease ${label.toLowerCase()}`}
-            className='grid h-5 w-6 place-items-center border-t border-border-dim text-ink-muted transition-colors hover:bg-accent/10 hover:text-accent disabled:cursor-not-allowed disabled:opacity-35'
+            className='grid h-3.5 w-5 cursor-pointer place-items-center border-t border-border-dim text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-35'
             disabled={Number.isFinite(current) ? current <= min : false}
             onClick={() => stepAge(-1)}
             type='button'
           >
-            <ChevronDown className='h-3 w-3' />
+            <ChevronDown className='h-2.5 w-2.5' />
           </button>
         </div>
       </div>
@@ -869,44 +935,33 @@ function ToggleField({
   ariaLabel = 'Toggle setting',
   checked,
   disabled = false,
-  disabledLabel = 'Disabled',
-  enabledLabel = 'Enabled',
   onChange,
 }: {
   ariaLabel?: string;
   checked: boolean;
   disabled?: boolean;
-  disabledLabel?: string;
-  enabledLabel?: string;
   onChange: (next: boolean) => void;
 }) {
   return (
-    <button
-      aria-checked={checked}
-      aria-label={ariaLabel}
-      className={`group inline-flex items-center gap-3 rounded-full border px-3 py-2 transition-colors ${
-        checked
-          ? 'border-accent/30 bg-accent-bg text-ink'
-          : 'border-border bg-surface text-ink-secondary'
-      } ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      role='switch'
-      type='button'
-    >
-      <span
-        className={`relative h-6 w-11 rounded-full transition-colors ${
-          checked ? 'bg-accent' : 'bg-border'
-        }`}
+    <div className='flex justify-end'>
+      <button
+        aria-checked={checked}
+        aria-label={ariaLabel}
+        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+          checked ? 'border-accent bg-accent' : 'border-border bg-surface-raised'
+        } ${disabled ? 'cursor-not-allowed opacity-45' : ''}`}
+        disabled={disabled}
+        onClick={() => onChange(!checked)}
+        role='switch'
+        type='button'
       >
         <span
-          className={`absolute top-0.5 right-0.5 h-5 w-5 rounded-full bg-void shadow-sm transition-transform ${
-            checked ? 'translate-x-0' : '-translate-x-5'
+          className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
+            checked ? 'translate-x-4' : 'translate-x-0.5'
           }`}
         />
-      </span>
-      <span className='text-sm font-medium'>{checked ? enabledLabel : disabledLabel}</span>
-    </button>
+      </button>
+    </div>
   );
 }
 
@@ -924,19 +979,12 @@ function DetailToggleRow({
   onChange: (next: boolean) => void;
 }) {
   return (
-    <div className='flex items-start justify-between gap-4 rounded-lg border border-border-dim bg-surface px-3 py-3'>
-      <div className='space-y-0.5'>
-        <p className='text-sm font-medium text-ink'>{title}</p>
-        <p className='text-xs leading-relaxed text-ink-secondary'>{description}</p>
+    <div className='flex items-center justify-between gap-3 rounded-lg border border-border-dim bg-surface px-3 py-2.5'>
+      <div className='min-w-0'>
+        <p className='text-xs font-medium text-ink'>{title}</p>
+        <p className='mt-0.5 text-[11px] leading-snug text-ink-muted'>{description}</p>
       </div>
-      <ToggleField
-        ariaLabel={title}
-        checked={checked}
-        disabled={disabled}
-        disabledLabel='Off'
-        enabledLabel='On'
-        onChange={onChange}
-      />
+      <ToggleField ariaLabel={title} checked={checked} disabled={disabled} onChange={onChange} />
     </div>
   );
 }

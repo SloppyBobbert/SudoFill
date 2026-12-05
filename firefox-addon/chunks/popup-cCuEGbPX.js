@@ -1,0 +1,1 @@
+import{E as e,P as t}from"./mailbox-shared-CSkpRnCV.js";import{t as n}from"./mailbox-app-Cgn5ujI5.js";var r=t(),i=e();(0,r.createRoot)(document.getElementById(`root`)).render((0,i.jsx)(n,{}));

@@ -6,7 +6,14 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['.output/**', '.wxt/**', 'dist/**', 'node_modules/**', 'firefox-addon/**'],
+    ignores: [
+      '.output/**',
+      '.wxt/**',
+      'dist/**',
+      'node_modules/**',
+      'firefox-addon/**',
+      '.slim/**',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

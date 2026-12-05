@@ -3,4 +3,5 @@
 dist/**
 node_modules/**
 firefox-addon/**
+.slim/**
 CHANGELOG.md

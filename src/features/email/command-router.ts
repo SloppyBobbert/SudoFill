@@ -9,6 +9,7 @@ export interface CommandHandlers {
   refreshMailbox: () => ResultAsync<void, MailboxError>;
   discardMailbox: () => ResultAsync<void, MailboxError>;
   openMessage: (messageId: string) => ResultAsync<void, MailboxError>;
+  deleteMessage: (messageId: string) => ResultAsync<void, MailboxError>;
   openLink: (url: string) => ResultAsync<void, MailboxError>;
   onError: (error: MailboxError, diagnostics: MailboxDiagnostics) => Promise<MailboxResponse>;
 }
@@ -37,6 +38,8 @@ export function createCommandHandler(handlers: CommandHandlers) {
         return { phase: 'discardMailbox', result: handlers.discardMailbox() };
       case 'mailbox:open-message':
         return { phase: 'openMessage', result: handlers.openMessage(command.messageId) };
+      case 'mailbox:delete-message':
+        return { phase: 'deleteMessage', result: handlers.deleteMessage(command.messageId) };
       case 'mailbox:open-link':
         return { phase: 'openLink', result: handlers.openLink(command.url) };
       default:

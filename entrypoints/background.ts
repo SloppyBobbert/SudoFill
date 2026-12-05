@@ -9,6 +9,7 @@ import {
 import {
   createMailTmSession,
   deleteMailTmAccount,
+  deleteMailTmMessage,
   getMailTmMessage,
   listMailTmMessages,
   markMailTmMessageSeen,
@@ -572,6 +573,45 @@ function openMessage(messageId: string): ResultAsync<void, MailboxError> {
     });
 }
 
+function deleteMessage(messageId: string): ResultAsync<void, MailboxError> {
+  const session = activeSession;
+
+  if (!session) {
+    return errAsync({
+      type: 'mailbox-missing-session',
+      message: 'Create a mailbox first',
+    });
+  }
+
+  return withTokenRefresh(session, (token) => deleteMailTmMessage(token, messageId))
+    .andThen(() => {
+      if (!isCurrentSession(session)) {
+        return okAsync(undefined);
+      }
+
+      session.messages = session.messages.filter((summary) => summary.id !== messageId);
+      session.unreadMessageIds = session.unreadMessageIds.filter((id) => id !== messageId);
+      session.knownMessageIds = session.knownMessageIds.filter((id) => id !== messageId);
+      session.browserNotificationMessageIds = session.browserNotificationMessageIds.filter(
+        (id) => id !== messageId,
+      );
+
+      if (session.selectedMessageId === messageId) {
+        session.selectedMessageId = null;
+        session.selectedMessage = null;
+      }
+
+      return writeSessionToStorage();
+    })
+    .andThen(() => {
+      if (!isCurrentSession(session)) {
+        return okAsync(undefined);
+      }
+
+      return updateSnapshot(toMailboxSnapshot(session));
+    });
+}
+
 function restoreMailboxFromSessionStorage(): ResultAsync<void, MailboxError> {
   return fromBrowserPromise(
     callWebExtensionApi('storage', 'session.get', MAILBOX_STORAGE_KEY),
@@ -643,6 +683,7 @@ const handleCommand = createCommandHandler({
   refreshMailbox: () => fromBrowserPromise(pollMailbox(true), 'Failed to refresh mailbox'),
   discardMailbox,
   openMessage,
+  deleteMessage,
   openLink: (url) =>
     fromBrowserPromise(
       callWebExtensionApi('tabs', 'create', { url }),

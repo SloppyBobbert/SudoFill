@@ -25,6 +25,7 @@ describe('createCommandHandler', () => {
       refreshMailbox: () => okAsync(undefined),
       discardMailbox: () => okAsync(undefined),
       openMessage: () => okAsync(undefined),
+      deleteMessage: () => okAsync(undefined),
       openLink: () => okAsync(undefined),
       onError: vi.fn(),
     });
@@ -58,6 +59,7 @@ describe('createCommandHandler', () => {
       refreshMailbox: () => okAsync(undefined),
       discardMailbox: () => okAsync(undefined),
       openMessage: () => okAsync(undefined),
+      deleteMessage: () => okAsync(undefined),
       openLink: () => okAsync(undefined),
       onError,
     });
@@ -93,6 +95,7 @@ describe('createCommandHandler', () => {
       refreshMailbox: () => okAsync(undefined),
       discardMailbox: () => okAsync(undefined),
       openMessage: () => okAsync(undefined),
+      deleteMessage: () => okAsync(undefined),
       openLink,
       onError: vi.fn(),
     });
@@ -104,5 +107,27 @@ describe('createCommandHandler', () => {
       snapshot,
     });
     expect(openLink).toHaveBeenCalledWith('https://example.com');
+  });
+
+  it('routes delete-message commands through the mapped handler', async () => {
+    const deleteMessage = vi.fn(() => okAsync(undefined));
+    const handler = createCommandHandler({
+      getSnapshot: () => snapshot,
+      createMailbox: () => okAsync(undefined),
+      refreshMailbox: () => okAsync(undefined),
+      discardMailbox: () => okAsync(undefined),
+      openMessage: () => okAsync(undefined),
+      deleteMessage,
+      openLink: () => okAsync(undefined),
+      onError: vi.fn(),
+    });
+
+    await expect(handler({ type: 'mailbox:delete-message', messageId: 'msg-42' })).resolves.toEqual(
+      {
+        ok: true,
+        snapshot,
+      },
+    );
+    expect(deleteMessage).toHaveBeenCalledWith('msg-42');
   });
 });

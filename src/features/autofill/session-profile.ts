@@ -1,4 +1,6 @@
+import { getWebExtensionApi } from '../../lib/webext';
 import { callWebExtensionApi } from '../../lib/webext-async';
+import { AUTOFILL_SETTINGS_STORAGE_KEY } from './constants';
 import { generateAutofillProfile } from './profile';
 import type { AutofillSettings, GeneratedProfile } from './types';
 
@@ -91,4 +93,32 @@ export async function clearSessionProfile(): Promise<void> {
   } catch {
     // Ignore cleanup errors.
   }
+}
+
+export function subscribeToSessionProfileUpdates(onChange: () => void): () => void {
+  const storageOnChanged = getWebExtensionApi()?.storage?.onChanged;
+
+  if (!storageOnChanged?.addListener || !storageOnChanged?.removeListener) {
+    return () => {};
+  }
+
+  const handleStorageChange: Parameters<typeof storageOnChanged.addListener>[0] = (
+    changes,
+    areaName,
+  ) => {
+    const isSessionProfileChange =
+      areaName === 'session' && AUTOFILL_SESSION_PROFILE_STORAGE_KEY in changes;
+    const isSettingsChange =
+      (areaName === 'local' || areaName === 'sync') && AUTOFILL_SETTINGS_STORAGE_KEY in changes;
+
+    if (isSessionProfileChange || isSettingsChange) {
+      onChange();
+    }
+  };
+
+  storageOnChanged.addListener(handleStorageChange);
+
+  return () => {
+    storageOnChanged.removeListener(handleStorageChange);
+  };
 }

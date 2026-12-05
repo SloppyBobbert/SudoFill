@@ -19,7 +19,7 @@ import {
 import { BrandMark } from '../../components/brand-mark';
 import { ConfirmDialog } from '../../components/confirm-dialog';
 import { GithubFooter } from '../../components/github-footer';
-import { getOrCreateSessionProfile, regenerateSessionProfile } from '../autofill/session-profile';
+import { regenerateSessionProfile } from '../autofill/session-profile';
 import { getStoredAutofillSettings } from '../autofill/settings';
 import type { GeneratedProfile } from '../autofill/types';
 import { EMPTY_MAILBOX_SNAPSHOT } from './state';
@@ -34,6 +34,7 @@ import {
   toTransportFailureResponse,
   useCopiedFlash,
   useMailboxUiVisibilityReporting,
+  useSessionProfile,
 } from './mailbox-shared';
 import { MailboxMessageBody, MailboxVerificationActions } from './mailbox-rendering';
 
@@ -132,13 +133,17 @@ function PersonaRailCard({
 
 function MessageDetail({
   snapshot,
+  disabled,
   onBack,
+  onDeleteMessage,
   onOpenLink,
   onFillCode,
   pendingMessageId,
 }: {
   snapshot: MailboxSnapshot;
+  disabled?: boolean;
   onBack: () => void;
+  onDeleteMessage: (messageId: string) => void;
   onOpenLink: (url: string) => void;
   onFillCode: (
     code: string,
@@ -220,6 +225,16 @@ function MessageDetail({
             <span className='text-xs text-ink-muted tabular-nums'>
               {formatTimestamp(message.createdAt)}
             </span>
+            <button
+              aria-label='Delete message'
+              className='inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-border-dim text-ink-muted transition-colors hover:border-danger/40 hover:bg-danger-bg hover:text-danger disabled:cursor-not-allowed disabled:opacity-40'
+              disabled={disabled}
+              onClick={() => onDeleteMessage(message.id)}
+              title='Delete message'
+              type='button'
+            >
+              <Trash2 className='h-3.5 w-3.5' />
+            </button>
           </div>
         </div>
       </div>
@@ -243,7 +258,7 @@ function MessageDetail({
 
 export function MailboxPage() {
   const [snapshot, setSnapshot] = useState<MailboxSnapshot>(EMPTY_MAILBOX_SNAPSHOT);
-  const [sessionProfile, setSessionProfile] = useState<GeneratedProfile | null>(null);
+  const [sessionProfile, setSessionProfile] = useSessionProfile(snapshot.address);
   const [searchQuery, setSearchQuery] = useState('');
   const [inboxFilter, setInboxFilter] = useState<'all' | 'unread'>('all');
   const [isBusy, setIsBusy] = useState(false);
@@ -266,36 +281,9 @@ export function MailboxPage() {
 
   useEffect(() => {
     snapshotRef.current = snapshot;
+    document.title =
+      snapshot.unreadCount > 0 ? `(${snapshot.unreadCount}) SudoFill Mailbox` : 'SudoFill Mailbox';
   }, [snapshot]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    if (!snapshot.address) {
-      setSessionProfile(null);
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    const address = snapshot.address;
-    void getStoredAutofillSettings()
-      .then((settings) => getOrCreateSessionProfile(settings, address))
-      .then((profile) => {
-        if (!cancelled) {
-          setSessionProfile(profile);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setSessionProfile(null);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [snapshot.address]);
 
   useEffect(() => {
     function handleVisibilityChange() {
@@ -357,50 +345,68 @@ export function MailboxPage() {
     };
   }, [actionStatus]);
 
-  const runCommand = useCallback(async (command: MailboxCommand) => {
-    if (command.type === 'mailbox:open-message') {
-      setPendingMessageId(command.messageId);
-    }
-    if (command.type === 'mailbox:refresh') {
-      setIsRefreshing(true);
-    }
-
-    setIsBusy(true);
-    try {
-      const response = await sendMailboxCommand(command).catch((error) =>
-        toTransportFailureResponse(error, command, snapshotRef.current),
-      );
-      setSnapshot(response.snapshot);
-
-      if (!response.ok) {
-        setActionStatus({ tone: 'error', message: response.error, source: 'mailbox' });
-      } else if (response.snapshot.error) {
-        setActionStatus({ tone: 'error', message: response.snapshot.error, source: 'mailbox' });
-      } else if (command.type === 'mailbox:create') {
-        setActionStatus({
-          tone: 'success',
-          message: 'Temporary mailbox created.',
-          source: 'mailbox',
-        });
-      } else if (command.type === 'mailbox:refresh') {
-        setActionStatus({ tone: 'success', message: 'Mailbox synced.', source: 'mailbox' });
-      } else if (command.type === 'mailbox:discard') {
-        setActionStatus({ tone: 'success', message: 'Mailbox discarded.', source: 'mailbox' });
-      }
-
-      if (command.type === 'mailbox:open-message' && response.ok) {
-        setMobileDetailOpen(true);
-      }
-    } finally {
+  const runCommand = useCallback(
+    async (command: MailboxCommand) => {
       if (command.type === 'mailbox:open-message') {
-        setPendingMessageId(null);
+        setPendingMessageId(command.messageId);
       }
       if (command.type === 'mailbox:refresh') {
-        setIsRefreshing(false);
+        setIsRefreshing(true);
       }
-      setIsBusy(false);
-    }
-  }, []);
+
+      setIsBusy(true);
+      try {
+        const response = await sendMailboxCommand(command).catch((error) =>
+          toTransportFailureResponse(error, command, snapshotRef.current),
+        );
+        setSnapshot(response.snapshot);
+
+        if (!response.ok) {
+          setActionStatus({ tone: 'error', message: response.error, source: 'mailbox' });
+        } else if (response.snapshot.error) {
+          setActionStatus({ tone: 'error', message: response.snapshot.error, source: 'mailbox' });
+        } else if (command.type === 'mailbox:create') {
+          let copiedAddress = false;
+          if (response.snapshot.address) {
+            try {
+              await copyTextToClipboard(response.snapshot.address);
+              flash();
+              copiedAddress = true;
+            } catch {
+              // Ignore clipboard permission denials outside active gestures.
+            }
+          }
+          setActionStatus({
+            tone: 'success',
+            message: copiedAddress
+              ? 'Mailbox created — address copied.'
+              : 'Temporary mailbox created.',
+            source: 'mailbox',
+          });
+        } else if (command.type === 'mailbox:refresh') {
+          setActionStatus({ tone: 'success', message: 'Mailbox synced.', source: 'mailbox' });
+        } else if (command.type === 'mailbox:delete-message') {
+          setMobileDetailOpen(false);
+          setActionStatus({ tone: 'success', message: 'Message deleted.', source: 'mailbox' });
+        } else if (command.type === 'mailbox:discard') {
+          setActionStatus({ tone: 'success', message: 'Mailbox discarded.', source: 'mailbox' });
+        }
+
+        if (command.type === 'mailbox:open-message' && response.ok) {
+          setMobileDetailOpen(true);
+        }
+      } finally {
+        if (command.type === 'mailbox:open-message') {
+          setPendingMessageId(null);
+        }
+        if (command.type === 'mailbox:refresh') {
+          setIsRefreshing(false);
+        }
+        setIsBusy(false);
+      }
+    },
+    [flash],
+  );
 
   const copyAddress = useCallback(async () => {
     if (!snapshot.address) {
@@ -431,7 +437,7 @@ export function MailboxPage() {
     } catch {
       setActionStatus({ tone: 'error', message: 'Could not regenerate persona.', source: 'ui' });
     }
-  }, [snapshot.address]);
+  }, [setSessionProfile, snapshot.address]);
 
   async function handleFillCode(
     code: string,
@@ -923,7 +929,11 @@ export function MailboxPage() {
           className={`min-h-0 flex-1 ${mobileDetailOpen ? 'flex flex-col' : 'hidden md:flex md:flex-col'}`}
         >
           <MessageDetail
+            disabled={isBusy}
             onBack={() => setMobileDetailOpen(false)}
+            onDeleteMessage={(messageId) =>
+              void runCommand({ type: 'mailbox:delete-message', messageId })
+            }
             onFillCode={handleFillCode}
             onOpenLink={(url) => void runCommand({ type: 'mailbox:open-link', url })}
             pendingMessageId={pendingMessageId}

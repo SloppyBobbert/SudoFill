@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   getAutofillErrorMessage,
@@ -7,7 +7,10 @@ import {
   isAutofillContentResponse,
   normalizeAutofillTabError,
 } from '../autofill/popup-errors';
-import { getOrCreateSessionProfile } from '../autofill/session-profile';
+import {
+  getOrCreateSessionProfile,
+  subscribeToSessionProfileUpdates,
+} from '../autofill/session-profile';
 import { appendAutofillUsageHistoryEntry } from '../autofill/history';
 import { getStoredAutofillSettings } from '../autofill/settings';
 import type {
@@ -299,7 +302,7 @@ export function useCopiedFlash() {
     };
   }, []);
 
-  function flash() {
+  const flash = useCallback(() => {
     if (timeoutRef.current !== null) {
       window.clearTimeout(timeoutRef.current);
     }
@@ -309,9 +312,52 @@ export function useCopiedFlash() {
       setCopied(false);
       timeoutRef.current = null;
     }, 1500);
-  }
+  }, []);
 
   return { copied, flash } as const;
+}
+
+/**
+ * Loads and keeps the active temporary session persona synced across extension surfaces.
+ */
+export function useSessionProfile(address: string | null) {
+  const [sessionProfile, setSessionProfile] = useState<GeneratedProfile | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (!address) {
+      setSessionProfile(null);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const loadSessionProfile = () => {
+      void getStoredAutofillSettings()
+        .then((settings) => getOrCreateSessionProfile(settings, address))
+        .then((profile) => {
+          if (!cancelled) {
+            setSessionProfile(profile);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setSessionProfile(null);
+          }
+        });
+    };
+
+    loadSessionProfile();
+    const unsubscribe = subscribeToSessionProfileUpdates(loadSessionProfile);
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [address]);
+
+  return [sessionProfile, setSessionProfile] as const;
 }
 
 export function useMailboxUiVisibilityReporting(isVisible: boolean) {

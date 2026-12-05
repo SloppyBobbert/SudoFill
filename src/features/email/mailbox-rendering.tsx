@@ -178,6 +178,7 @@ function renderTextWithLinks(value: string, onOpenLink: (url: string) => void) {
           onOpenLink(matchedUrl);
         }}
         rel='noreferrer noopener'
+        title={matchedUrl}
       >
         {matchedUrl}
       </a>,
@@ -238,6 +239,7 @@ function renderEmailNode(node: Node, key: string, onOpenLink: (url: string) => v
           onOpenLink(href);
         }}
         rel='noreferrer noopener'
+        title={href}
       >
         {children}
       </a>

@@ -142,6 +142,35 @@
             </div>
           </div>
 
+          <div class="inbox-controls" data-inbox-controls hidden>
+            <div class="search-field">
+              <input
+                type="text"
+                class="search-input"
+                data-inbox-search
+                placeholder="Search messages… (/)"
+                aria-label="Search messages"
+              />
+              <button
+                type="button"
+                class="search-clear"
+                data-inbox-search-clear
+                aria-label="Clear search"
+                hidden
+              >
+                ×
+              </button>
+            </div>
+            <div class="segmented-control" role="group" aria-label="Filter messages">
+              <button type="button" class="segmented-button is-active" data-inbox-filter="all">
+                All
+              </button>
+              <button type="button" class="segmented-button" data-inbox-filter="unread">
+                Unread
+              </button>
+            </div>
+          </div>
+
           <div class="message-list" data-message-list aria-live="polite" aria-busy="false"></div>
         </section>
 
@@ -165,7 +194,27 @@
                   <h2 data-detail-subject></h2>
                   <p class="detail-from" data-detail-from></p>
                 </div>
-                <time class="detail-time" data-detail-time></time>
+                <div class="detail-head-meta">
+                  <div
+                    class="segmented-control"
+                    data-detail-mode-toggle
+                    hidden
+                    role="group"
+                    aria-label="Body format"
+                  >
+                    <button
+                      type="button"
+                      class="segmented-button is-active"
+                      data-body-mode="formatted"
+                    >
+                      Formatted
+                    </button>
+                    <button type="button" class="segmented-button" data-body-mode="plain">
+                      Plain
+                    </button>
+                  </div>
+                  <time class="detail-time" data-detail-time></time>
+                </div>
               </div>
 
               <div class="detail-actions-panel" data-detail-actions-panel hidden>

@@ -8,11 +8,15 @@
   const LINK_PATTERN = /https?:\/\/[^\s"'<>]+/gi;
   const HTML_LINK_PATTERN = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   const CODE_LINE_PATTERNS = [
+    /(?:verification|security|sign[- ]?in|login|one[- ]?time|passcode|otp)[^\n\r]{0,24}?code[^\n\r]{0,12}?\b(\d{3,4}[ \t]\d{3,4})\b/gi,
     /(?:verification|security|sign[- ]?in|login|one[- ]?time|passcode|otp)[^\n\r]{0,24}?code[^\n\r]{0,12}?\b([A-Z0-9]{4,8}(?:-[A-Z0-9]{2,8})+)\b/gi,
     /(?:verification|security|sign[- ]?in|login|one[- ]?time|passcode|otp)[^\n\r]{0,24}?code[^\n\r]{0,12}?\b([A-Z0-9]{4,10})\b/gi,
+    /code[^\n\r]{0,12}?\b(\d{3,4}[ \t]\d{3,4})\b/gi,
     /code[^\n\r]{0,12}?\b([A-Z0-9]{4,8}(?:-[A-Z0-9]{2,8})+)\b/gi,
     /code[^\n\r]{0,12}?\b([A-Z0-9]{4,10})\b/gi,
   ];
+  const STANDALONE_CODE_LINE_PATTERN =
+    /^(?:\d{3,4}[ \t]+\d{3,4}|(?:[A-Z0-9]{2,8}-){1,3}[A-Z0-9]{2,8}|(?=[A-Z0-9]*\d)[A-Z0-9]{4,10})$/i;
   const POSITIVE_CUES = [
     'verify',
     'verification',
@@ -76,10 +80,16 @@
     lastChecked: document.querySelector('[data-mailbox-last-checked]'),
     statusCopy: document.querySelector('[data-mailbox-status-copy]'),
     count: document.querySelector('[data-mailbox-count]'),
+    inboxControls: document.querySelector('[data-inbox-controls]'),
+    inboxSearch: document.querySelector('[data-inbox-search]'),
+    inboxSearchClear: document.querySelector('[data-inbox-search-clear]'),
+    inboxFilterButtons: document.querySelectorAll('[data-inbox-filter]'),
     messageList: document.querySelector('[data-message-list]'),
     detailEmpty: document.querySelector('[data-detail-empty]'),
     detailView: document.querySelector('[data-detail-view]'),
     detailBack: document.querySelector('[data-detail-back]'),
+    detailModeToggle: document.querySelector('[data-detail-mode-toggle]'),
+    detailModeButtons: document.querySelectorAll('[data-body-mode]'),
     detailActionsPanel: document.querySelector('[data-detail-actions-panel]'),
     detailPrimary: document.querySelector('[data-detail-primary]'),
     detailSecondary: document.querySelector('[data-detail-secondary]'),
@@ -112,6 +122,9 @@
     messageEpoch: 0,
     isMobileLayout: window.matchMedia(MOBILE_BREAKPOINT).matches,
     preferInboxView: false,
+    searchQuery: '',
+    inboxFilter: 'all',
+    bodyMode: 'formatted',
   };
   const mobileMedia = window.matchMedia(MOBILE_BREAKPOINT);
 
@@ -203,8 +216,20 @@
     }
 
     if (elements.count) {
-      elements.count.textContent = String(state.messages.length);
+      elements.count.textContent = String(getFilteredMessages().length);
     }
+
+    if (elements.inboxControls) {
+      elements.inboxControls.hidden = state.messages.length === 0;
+    }
+
+    if (elements.inboxSearchClear) {
+      elements.inboxSearchClear.hidden = !state.searchQuery;
+    }
+
+    elements.inboxFilterButtons?.forEach((button) => {
+      button.classList.toggle('is-active', button.dataset.inboxFilter === state.inboxFilter);
+    });
 
     if (elements.address) {
       elements.address.textContent = state.session?.address ?? 'No active mailbox';
@@ -641,15 +666,39 @@
       .map((line) => line.trim())
       .filter(Boolean);
 
-    for (const line of lines) {
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
       for (const pattern of CODE_LINE_PATTERNS) {
         for (const match of line.matchAll(new RegExp(pattern))) {
-          const code = (match[1] ?? '').trim();
+          const rawCode = (match[1] ?? '').replace(/\s+/g, ' ').trim();
+          const code = /^\d{3,4} \d{3,4}$/.test(rawCode) ? rawCode.replace(/ /g, '') : rawCode;
           if (!code || code.length < 4 || code.length > 14 || !/\d/.test(code)) {
             continue;
           }
           const score =
             20 + scoreTextCues(line, POSITIVE_CUES, 8) - scoreTextCues(line, NEGATIVE_CUES, 10);
+          const existing = codeScores.get(code);
+          if (existing === undefined || score > existing) {
+            codeScores.set(code, score);
+          }
+        }
+      }
+
+      const nextLine = lines[index + 1];
+      if (
+        nextLine &&
+        scoreTextCues(line, POSITIVE_CUES, 1) > 0 &&
+        STANDALONE_CODE_LINE_PATTERN.test(nextLine)
+      ) {
+        const rawCode = nextLine.replace(/\s+/g, ' ').trim();
+        const code = /^\d{3,4} \d{3,4}$/.test(rawCode) ? rawCode.replace(/ /g, '') : rawCode;
+        const looksLikeYear = /^(?:19|20)\d{2}$/.test(code);
+        const hasCodeKeyword = /\b(code|otp|passcode|pin)\b/i.test(line);
+        if ((!looksLikeYear || hasCodeKeyword) && /\d/.test(code)) {
+          const score =
+            22 +
+            scoreTextCues(`${line} ${nextLine}`, POSITIVE_CUES, 8) -
+            scoreTextCues(line, NEGATIVE_CUES, 10);
           const existing = codeScores.get(code);
           if (existing === undefined || score > existing) {
             codeScores.set(code, score);
@@ -672,12 +721,31 @@
     };
   }
 
+  function getFilteredMessages() {
+    const query = state.searchQuery.trim().toLowerCase();
+    return state.messages.filter((message) => {
+      const isUnread = !message.seen && !state.locallyReadIds.has(message.id);
+      if (state.inboxFilter === 'unread' && !isUnread) {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      return [message.subject, message.from, message.intro].some((field) =>
+        String(field ?? '')
+          .toLowerCase()
+          .includes(query),
+      );
+    });
+  }
+
   function renderMessageList() {
     if (!elements.messageList || !elements.messageTemplate) {
       return;
     }
 
     elements.messageList.innerHTML = '';
+    const visibleMessages = getFilteredMessages();
 
     if (!state.messages.length) {
       const empty = document.createElement('div');
@@ -695,9 +763,21 @@
       return;
     }
 
+    if (!visibleMessages.length) {
+      const empty = document.createElement('div');
+      empty.className = 'detail-empty';
+      empty.innerHTML = `
+        <p class="eyebrow">Search</p>
+        <h2>No matching messages</h2>
+        <p>Try a different search query or switch back to All messages.</p>
+      `;
+      elements.messageList.append(empty);
+      return;
+    }
+
     const selectedId = state.selectedMessageId;
 
-    for (const message of state.messages) {
+    for (const message of visibleMessages) {
       const fragment = elements.messageTemplate.content.cloneNode(true);
       const button = fragment.querySelector('[data-message-id]');
       const subject = fragment.querySelector('[data-message-subject]');
@@ -741,6 +821,15 @@
     elements.detailSubject.textContent = detail.subject;
     elements.detailFrom.textContent = detail.from;
     elements.detailTime.textContent = formatTimestamp(detail.createdAt);
+
+    const hasBothModes = Boolean(detail.html?.trim() && detail.text?.trim());
+    if (elements.detailModeToggle) {
+      elements.detailModeToggle.hidden = !hasBothModes;
+    }
+    elements.detailModeButtons?.forEach((button) => {
+      button.classList.toggle('is-active', button.dataset.bodyMode === state.bodyMode);
+    });
+
     renderVerificationActions(verification);
     elements.detailMeta.innerHTML = '';
 
@@ -767,7 +856,7 @@
   function renderDetailBody(detail) {
     elements.detailBody.innerHTML = '';
 
-    if (detail.html?.trim()) {
+    if (state.bodyMode === 'formatted' && detail.html?.trim()) {
       const documentFragment = new DOMParser().parseFromString(detail.html, 'text/html');
       sanitizeHtml(documentFragment.body);
       if (documentFragment.body.textContent?.trim()) {
@@ -1073,6 +1162,7 @@
 
       const summary = normalizeMessageSummary(response);
       state.locallyReadIds.add(messageId);
+      state.bodyMode = 'formatted';
       state.selectedMessageId = messageId;
       state.selectedMessage = {
         ...summary,
@@ -1181,6 +1271,117 @@
   });
 
   elements.detailBack?.addEventListener('click', backToInbox);
+
+  elements.inboxSearch?.addEventListener('input', (event) => {
+    state.searchQuery = event.target.value;
+    renderStatus();
+    renderMessageList();
+  });
+
+  elements.inboxSearchClear?.addEventListener('click', () => {
+    state.searchQuery = '';
+    if (elements.inboxSearch) {
+      elements.inboxSearch.value = '';
+      elements.inboxSearch.focus();
+    }
+    renderStatus();
+    renderMessageList();
+  });
+
+  elements.inboxFilterButtons?.forEach((button) => {
+    button.addEventListener('click', () => {
+      state.inboxFilter = button.dataset.inboxFilter === 'unread' ? 'unread' : 'all';
+      renderStatus();
+      renderMessageList();
+    });
+  });
+
+  elements.detailModeButtons?.forEach((button) => {
+    button.addEventListener('click', () => {
+      state.bodyMode = button.dataset.bodyMode === 'plain' ? 'plain' : 'formatted';
+      renderDetail();
+    });
+  });
+
+  window.addEventListener('keydown', (event) => {
+    if (elements.discardDialog?.open || event.metaKey || event.ctrlKey || event.altKey) {
+      return;
+    }
+
+    const target = event.target;
+    const isTyping =
+      target instanceof HTMLElement &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable);
+
+    if (event.key === 'Escape') {
+      if (state.searchQuery) {
+        event.preventDefault();
+        state.searchQuery = '';
+        if (elements.inboxSearch) {
+          elements.inboxSearch.value = '';
+          elements.inboxSearch.blur();
+        }
+        renderStatus();
+        renderMessageList();
+        return;
+      }
+      if (state.isMobileLayout && state.selectedMessage) {
+        event.preventDefault();
+        backToInbox();
+      }
+      return;
+    }
+
+    if (isTyping) {
+      return;
+    }
+
+    if (event.key === '/' && state.messages.length > 0) {
+      event.preventDefault();
+      elements.inboxSearch?.focus();
+      return;
+    }
+
+    if (state.busy) {
+      return;
+    }
+
+    const visibleMessages = getFilteredMessages();
+    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && visibleMessages.length > 0) {
+      event.preventDefault();
+      const currentIndex = visibleMessages.findIndex(
+        (message) => message.id === state.selectedMessageId,
+      );
+      const delta = event.key === 'ArrowDown' ? 1 : -1;
+      const nextIndex =
+        currentIndex === -1
+          ? delta > 0
+            ? 0
+            : visibleMessages.length - 1
+          : (currentIndex + delta + visibleMessages.length) % visibleMessages.length;
+      const targetMessage = visibleMessages[nextIndex];
+      if (targetMessage) {
+        void openMessage(targetMessage.id);
+      }
+      return;
+    }
+
+    if (!state.session?.token) {
+      return;
+    }
+
+    const key = event.key.toLowerCase();
+    if (key === 'r') {
+      event.preventDefault();
+      void refreshInbox();
+    } else if (key === 'c') {
+      event.preventDefault();
+      void copyToClipboard(state.session?.address, 'Address copied to clipboard.');
+    }
+  });
 
   const handleMobileMediaChange = () => {
     state.isMobileLayout = mobileMedia.matches;

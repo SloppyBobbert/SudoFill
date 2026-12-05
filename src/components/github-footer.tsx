@@ -1,6 +1,6 @@
 import { ExternalLink } from 'lucide-react';
 
-const GITHUB_REPO_URL = 'https://github.com/bdtran2002/SudoFill';
+const GITHUB_REPO_URL = 'https://github.com/SloppyBobbert/SudoFill';
 
 export function GithubFooter({ className = '' }: { className?: string }) {
   return (

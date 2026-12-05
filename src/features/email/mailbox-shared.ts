@@ -7,10 +7,10 @@ import {
   isAutofillContentResponse,
   normalizeAutofillTabError,
 } from '../autofill/popup-errors';
-import { generateAutofillProfile } from '../autofill/profile';
+import { getOrCreateSessionProfile } from '../autofill/session-profile';
 import { appendAutofillUsageHistoryEntry } from '../autofill/history';
 import { getStoredAutofillSettings } from '../autofill/settings';
-import type { AutofillContentResponse } from '../autofill/types';
+import type { AutofillContentResponse, GeneratedProfile } from '../autofill/types';
 import { getWebExtensionApi } from '../../lib/webext';
 import { callWebExtensionApi } from '../../lib/webext-async';
 import type {
@@ -363,15 +363,20 @@ export async function runMailboxAutofillFlow({
   snapshotAddress,
   setAutofillStatus,
   setActionStatus,
+  profileOverride,
+  onFilledFields,
 }: {
   snapshotAddress: string | null;
   setAutofillStatus: AutofillStatusSetter;
   setActionStatus?: AutofillStatusSetter;
+  profileOverride?: GeneratedProfile;
+  onFilledFields?: (fields: string[]) => void;
 }): Promise<void> {
   let activeTab: chrome.tabs.Tab | undefined;
 
   try {
     if (!snapshotAddress) {
+      onFilledFields?.([]);
       setAutofillStatus({ tone: 'error', message: MAILBOX_AUTOFILL_MISSING_MAILBOX_MESSAGE });
       return;
     }
@@ -380,39 +385,45 @@ export async function runMailboxAutofillFlow({
 
     const tabError = normalizeAutofillTabError(activeTab);
     if (tabError) {
+      onFilledFields?.([]);
       setAutofillStatus({ tone: 'error', message: tabError });
       return;
     }
 
     if (!activeTab) {
+      onFilledFields?.([]);
       setAutofillStatus({ tone: 'error', message: 'Open a page first, then try autofill again.' });
       return;
     }
 
     const tabId = activeTab.id;
     if (tabId === undefined) {
+      onFilledFields?.([]);
       setAutofillStatus({ tone: 'error', message: 'Open a page first, then try autofill again.' });
       return;
     }
 
     const settings = await getStoredAutofillSettings();
-    const profile = generateAutofillProfile(settings, { email: snapshotAddress });
+    const profile = profileOverride ?? (await getOrCreateSessionProfile(settings, snapshotAddress));
     const rawResponse = await callWebExtensionApi<unknown>('tabs', 'sendMessage', tabId, {
       type: 'autofill:fill-profile',
       profile,
     });
 
     if (!isAutofillContentResponse(rawResponse)) {
+      onFilledFields?.([]);
       setAutofillStatus({ tone: 'error', message: getInvalidAutofillResponseMessage() });
       return;
     }
 
     const response: AutofillContentResponse = rawResponse;
     if (!response.ok) {
+      onFilledFields?.([]);
       setAutofillStatus({ tone: 'error', message: getAutofillResponseMessage(response) });
       return;
     }
 
+    onFilledFields?.(response.fields);
     setAutofillStatus({ tone: 'success', message: getAutofillResponseMessage(response) });
     setActionStatus?.({ tone: 'success', message: 'Autofill sent to the active tab.' });
 
@@ -464,6 +475,7 @@ export async function runMailboxAutofillFlow({
       }
     }
   } catch (error) {
+    onFilledFields?.([]);
     const message = getAutofillErrorMessage(error, activeTab);
     setAutofillStatus({ tone: 'error', message });
     setActionStatus?.({ tone: 'error', message });

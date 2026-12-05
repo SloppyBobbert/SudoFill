@@ -17,6 +17,7 @@ import {
 import { EMPTY_MAILBOX_SNAPSHOT, toMailboxSnapshot } from '../src/features/email/state';
 import { createCommandHandler } from '../src/features/email/command-router';
 import { getStoredAutofillSettings } from '../src/features/autofill/settings';
+import { clearSessionProfile } from '../src/features/autofill/session-profile';
 import {
   buildVerificationPopupPayload,
   getHostnameFromUrl,
@@ -520,6 +521,7 @@ function createMailbox(): ResultAsync<void, MailboxError> {
 function discardMailbox(): ResultAsync<void, MailboxError> {
   const sessionToDelete = activeSession;
   clearPollTimer();
+  void clearSessionProfile();
 
   return replaceSession(null).andThen(() => {
     if (!sessionToDelete) {

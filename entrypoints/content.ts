@@ -7,11 +7,14 @@ import { fillProfile } from '../src/features/autofill/content';
 import { fillVerificationCode } from '../src/features/email/verification-code-fill';
 import type { VerificationPopupPayload } from '../src/features/email/verification-popup';
 import type { VerificationContentCommand } from '../src/features/email/types';
+import { getWebExtensionApi } from '../src/lib/webext';
 
 type VerificationPopupRequest = {
   type: 'verification:show-popup';
   payload: VerificationPopupPayload;
 };
+
+let activePopupDismiss: (() => void) | null = null;
 
 function isGeneratedProfile(value: unknown): value is GeneratedProfile {
   if (!value || typeof value !== 'object') {
@@ -43,7 +46,7 @@ function isGeneratedProfile(value: unknown): value is GeneratedProfile {
 export default defineContentScript({
   matches: ['https://*/*'],
   main() {
-    chrome.runtime.onMessage.addListener(
+    getWebExtensionApi().runtime.onMessage.addListener(
       (
         message: AutofillContentRequest | VerificationPopupRequest | VerificationContentCommand,
         _sender,
@@ -103,6 +106,7 @@ export default defineContentScript({
 });
 
 async function showVerificationPopup(payload: VerificationPopupPayload) {
+  activePopupDismiss?.();
   document.getElementById('sudofill-verification-popup')?.remove();
 
   const host = document.documentElement;
@@ -111,8 +115,8 @@ async function showVerificationPopup(payload: VerificationPopupPayload) {
   rootHost.style.all = 'initial';
   rootHost.style.position = 'fixed';
   rootHost.style.top = '16px';
-  rootHost.style.left = '16px';
-  rootHost.style.right = 'auto';
+  rootHost.style.right = '16px';
+  rootHost.style.left = 'auto';
   rootHost.style.width = 'min(360px, calc(100vw - 32px))';
   rootHost.style.zIndex = '2147483647';
 
@@ -122,122 +126,157 @@ async function showVerificationPopup(payload: VerificationPopupPayload) {
     <style>
       :host, * { box-sizing: border-box; }
       :host {
-        color: #ede8e4;
-        font-family: 'Figtree', 'Segoe UI', sans-serif;
+        color: #f4f4f5;
+        font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
+      }
+      @keyframes sf-toast-in {
+        from { opacity: 0; transform: translateY(-6px); }
+        to { opacity: 1; transform: translateY(0); }
       }
       .card {
         overflow: hidden;
-        border: 1px solid #353030;
-        border-radius: 16px;
-        background:
-          radial-gradient(circle at top right, rgba(239, 75, 75, 0.12), transparent 42%),
-          linear-gradient(180deg, rgba(36, 33, 33, 0.96), rgba(26, 24, 24, 0.98)), #1a1818;
-        box-shadow: 0 22px 60px rgba(0, 0, 0, 0.38);
+        border: 1px solid #27272a;
+        border-radius: 12px;
+        background: #111114;
+        box-shadow: 0 20px 48px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.03);
+        animation: sf-toast-in 160ms ease-out both;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .card { animation: none; }
       }
       .shell { padding: 14px; }
       .top { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+      .meta { min-width: 0; flex: 1; }
+      .badge-row { display: flex; align-items: center; gap: 6px; }
+      .badge-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: #e5484d;
+        flex: 0 0 auto;
+      }
       .sender {
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.18em;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
         text-transform: uppercase;
-        color: #9a9290;
+        color: #a1a1aa;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
       .subject {
         margin-top: 6px;
-        font-family: 'Fraunces', Georgia, serif;
-        font-size: 17px;
-        line-height: 1.2;
-        font-weight: 700;
-        color: #ede8e4;
+        font-size: 14px;
+        line-height: 1.35;
+        font-weight: 600;
+        color: #f4f4f5;
+        word-break: break-word;
       }
-      .actions { display: grid; gap: 8px; margin-top: 14px; }
+      .actions { display: grid; gap: 8px; margin-top: 12px; }
       button, a {
         appearance: none;
         border: 0;
-        border-radius: 10px;
+        border-radius: 8px;
+        font-family: inherit;
         font-size: 12px;
-        font-weight: 700;
-        padding: 10px 12px;
+        font-weight: 600;
+        padding: 8px 12px;
         cursor: pointer;
         text-decoration: none;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease,
-          transform 150ms ease;
+        transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+      }
+      button:focus-visible, a:focus-visible {
+        outline: 2px solid #e5484d;
+        outline-offset: 2px;
       }
       .primary {
-        background: #ef4b4b;
-        color: white;
-        box-shadow: 0 10px 24px rgba(239, 75, 75, 0.22);
+        background: #e5484d;
+        color: #ffffff;
       }
-      .primary:hover { background: #dc3c3c; }
+      .primary:hover { background: #dc3e42; }
       .secondary {
-        background: #242121;
-        color: #ede8e4;
-        border: 1px solid #353030;
+        background: #18181b;
+        color: #f4f4f5;
+        border: 1px solid #2a2a32;
       }
       .secondary:hover {
-        border-color: rgba(239, 75, 75, 0.45);
-        color: #ef4b4b;
+        border-color: #3f3f46;
+        background: #222228;
+      }
+      .secondary.is-copied {
+        border-color: rgba(52, 211, 153, 0.4);
+        background: rgba(52, 211, 153, 0.12);
+        color: #34d399;
       }
       .dismiss {
-        width: 30px;
-        height: 30px;
-        border-radius: 999px;
-        background: #242121;
-        border: 1px solid #353030;
-        color: #9a9290;
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        background: #18181b;
+        border: 1px solid #27272a;
+        color: #a1a1aa;
         padding: 0;
-        font-size: 18px;
+        font-size: 16px;
         line-height: 1;
         flex: 0 0 auto;
       }
       .dismiss:hover {
-        border-color: rgba(239, 75, 75, 0.45);
-        color: #ef4b4b;
+        border-color: #3f3f46;
+        color: #f4f4f5;
+        background: #222228;
       }
       .code {
-        margin-top: 12px;
+        margin-top: 10px;
         display: flex;
         justify-content: space-between;
         gap: 10px;
         align-items: center;
         padding: 10px 12px;
-        border-radius: 12px;
-        border: 1px solid #353030;
-        background: #242121;
+        border-radius: 10px;
+        border: 1px solid #27272a;
+        background: #18181b;
       }
       .codeMeta { min-width: 0; }
       .codeLabel {
         font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.18em;
+        font-weight: 600;
+        letter-spacing: 0.1em;
         text-transform: uppercase;
-        color: #5c5755;
+        color: #71717a;
       }
       .codeValue {
-        margin-top: 4px;
-        font-family: ui-monospace, SFMono-Regular, monospace;
-        font-size: 18px;
-        font-weight: 700;
-        letter-spacing: 0.08em;
-        color: #ede8e4;
+        margin-top: 3px;
+        font-family: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 17px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        font-variant-numeric: tabular-nums;
+        color: #f4f4f5;
         word-break: break-word;
       }
+      .codeActions { display: flex; gap: 6px; flex-shrink: 0; }
+      .hint {
+        margin-top: 8px;
+        font-size: 11px;
+        line-height: 1.4;
+        color: #fbbf24;
+      }
     </style>
-    <div class="card">
+    <div class="card" role="dialog" aria-label="SudoFill verification assist">
       <div class="shell">
         <div class="top">
-          <div>
-            <div class="sender"></div>
+          <div class="meta">
+            <div class="badge-row">
+              <span class="badge-dot" aria-hidden="true"></span>
+              <div class="sender"></div>
+            </div>
             <div class="subject"></div>
           </div>
-          <button class="dismiss" aria-label="Dismiss">×</button>
+          <button class="dismiss" type="button" aria-label="Dismiss">×</button>
         </div>
         <div class="actions"></div>
         <div class="code" hidden>
@@ -245,20 +284,45 @@ async function showVerificationPopup(payload: VerificationPopupPayload) {
             <div class="codeLabel"></div>
             <div class="codeValue"></div>
           </div>
-          <div style="display:flex; gap:8px; flex-shrink:0;">
-            <button class="secondary fill">Use code</button>
-            <button class="secondary copy">Copy code</button>
+          <div class="codeActions">
+            <button class="secondary fill" type="button">Use code</button>
+            <button class="secondary copy" type="button">Copy</button>
           </div>
         </div>
+        <div class="hint" hidden></div>
       </div>
     </div>`;
   shadow.appendChild(container);
   host.appendChild(rootHost);
 
+  let copyTimeout: number | null = null;
+  const dismiss = () => {
+    if (copyTimeout !== null) {
+      window.clearTimeout(copyTimeout);
+      copyTimeout = null;
+    }
+    window.removeEventListener('keydown', handleKeyDown);
+    if (activePopupDismiss === dismiss) {
+      activePopupDismiss = null;
+    }
+    rootHost.remove();
+  };
+
+  function handleKeyDown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      dismiss();
+    }
+  }
+
+  activePopupDismiss = dismiss;
+  window.addEventListener('keydown', handleKeyDown);
+
   shadow.querySelector('.sender')!.textContent = payload.senderLabel;
   shadow.querySelector('.subject')!.textContent = payload.subject;
 
-  const actions = shadow.querySelector('.actions')!;
+  const actions = shadow.querySelector('.actions') as HTMLElement;
+  const hint = shadow.querySelector('.hint') as HTMLElement;
+
   if (payload.link) {
     const link = document.createElement('a');
     link.className = 'primary';
@@ -266,30 +330,55 @@ async function showVerificationPopup(payload: VerificationPopupPayload) {
     link.href = payload.link.url;
     link.addEventListener('click', (event) => {
       event.preventDefault();
-      void chrome.runtime
-        .sendMessage({ type: 'mailbox:open-link', url: payload.link?.url })
+      void getWebExtensionApi()
+        .runtime.sendMessage({ type: 'mailbox:open-link', url: payload.link?.url })
         .catch(() => {
           window.open(payload.link?.url, '_blank', 'noopener,noreferrer');
         });
-      rootHost.remove();
+      dismiss();
     });
     actions.appendChild(link);
+  } else {
+    actions.hidden = true;
   }
+
   if (payload.code) {
     const codeRow = shadow.querySelector('.code') as HTMLElement;
     codeRow.hidden = false;
     shadow.querySelector('.codeLabel')!.textContent = payload.code.label;
     shadow.querySelector('.codeValue')!.textContent = payload.code.code;
-    shadow.querySelector('.fill')!.addEventListener('click', async () => {
+
+    shadow.querySelector('.fill')!.addEventListener('click', () => {
       const didFill = fillVerificationCode(payload.code!.code);
       if (didFill) {
-        rootHost.remove();
+        dismiss();
+        return;
       }
+
+      hint.textContent = 'No code input detected on this page — use Copy instead.';
+      hint.hidden = false;
     });
-    shadow.querySelector('.copy')!.addEventListener('click', async () => {
-      await navigator.clipboard.writeText(payload.code!.code);
+
+    const copyButton = shadow.querySelector('.copy') as HTMLButtonElement;
+    copyButton.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(payload.code!.code);
+        copyButton.textContent = 'Copied!';
+        copyButton.classList.add('is-copied');
+        if (copyTimeout !== null) {
+          window.clearTimeout(copyTimeout);
+        }
+        copyTimeout = window.setTimeout(() => {
+          copyButton.textContent = 'Copy';
+          copyButton.classList.remove('is-copied');
+          copyTimeout = null;
+        }, 1500);
+      } catch {
+        hint.textContent = 'Could not access clipboard on this page.';
+        hint.hidden = false;
+      }
     });
   }
 
-  shadow.querySelector('.dismiss')!.addEventListener('click', () => rootHost.remove());
+  shadow.querySelector('.dismiss')!.addEventListener('click', dismiss);
 }

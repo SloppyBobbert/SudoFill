@@ -935,4 +935,59 @@ describe('content autofill targeting', () => {
       'ada@example.com',
     );
   });
+
+  it('fills split DOB select controls inside a DOB-labelled container', async () => {
+    document.body.innerHTML = `
+      <form id="signup" aria-label="Create account">
+        <label>Email <input name="email" /></label>
+        <label>Password <input type="password" name="password" /></label>
+        <div aria-label="Date of birth">
+          <select name="month">
+            <option value="">Month</option>
+            <option value="01">January</option>
+          </select>
+          <select name="day">
+            <option value="">Day</option>
+            <option value="15">15</option>
+          </select>
+          <select name="year">
+            <option value="">Year</option>
+            <option value="1990">1990</option>
+          </select>
+        </div>
+        <button type="submit">Create account</button>
+      </form>
+    `;
+
+    const result = await fillProfile(profile, document);
+
+    expect(result.ok).toBe(true);
+    expect((document.querySelector('[name="month"]') as HTMLSelectElement).value).toBe('01');
+    expect((document.querySelector('[name="day"]') as HTMLSelectElement).value).toBe('15');
+    expect((document.querySelector('[name="year"]') as HTMLSelectElement).value).toBe('1990');
+  });
+
+  it('fills forms inside a separate DOM document', async () => {
+    const otherDoc = document.implementation.createHTMLDocument('Signup');
+    otherDoc.body.innerHTML = `
+      <div id="signup-panel">
+        <h2>Create account</h2>
+        <label>First name <input name="firstName" /></label>
+        <label>Last name <input name="lastName" /></label>
+        <label>Email <input name="email" /></label>
+        <button type="submit">Create account</button>
+      </div>
+    `;
+
+    const result = await fillProfile(profile, otherDoc);
+
+    expect(result.ok).toBe(true);
+    expect((otherDoc.querySelector('[name="firstName"]') as HTMLInputElement).value).toBe('Ada');
+    expect((otherDoc.querySelector('[name="lastName"]') as HTMLInputElement).value).toBe(
+      'Lovelace',
+    );
+    expect((otherDoc.querySelector('[name="email"]') as HTMLInputElement).value).toBe(
+      'ada@example.com',
+    );
+  });
 });

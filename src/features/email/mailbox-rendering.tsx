@@ -1,6 +1,6 @@
 import { createElement, useMemo } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { BadgeCheck, Copy, ExternalLink, KeyRound } from 'lucide-react';
+import { BadgeCheck, Check, Copy, ExternalLink, KeyRound } from 'lucide-react';
 
 import { copyTextToClipboard, useCopiedFlash } from './mailbox-shared';
 import type { MailboxLink, MailboxMessageDetail, MailboxVerificationCode } from './types';
@@ -8,27 +8,51 @@ import type { MailboxLink, MailboxMessageDetail, MailboxVerificationCode } from 
 const LINK_URL_PATTERN = /https?:\/\/[^\s"'<>]+/gi;
 
 const BLOCK_TAG_CLASSNAMES: Record<string, string> = {
-  blockquote: 'my-3 border-l-2 border-border-dim pl-4 text-ink-muted',
+  blockquote: 'my-3 border-l-2 border-border pl-3.5 text-ink-muted',
   code: 'rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[0.85em] text-ink',
-  h1: 'my-3 text-xl font-semibold leading-tight text-ink',
-  h2: 'my-3 text-lg font-semibold leading-tight text-ink',
-  h3: 'my-3 text-base font-semibold leading-tight text-ink',
+  h1: 'my-3 text-lg font-semibold leading-tight text-ink',
+  h2: 'my-3 text-base font-semibold leading-tight text-ink',
+  h3: 'my-3 text-sm font-semibold leading-tight text-ink',
   h4: 'my-3 text-sm font-semibold leading-tight text-ink',
-  h5: 'my-3 text-sm font-semibold leading-tight text-ink',
-  h6: 'my-3 text-xs font-semibold uppercase tracking-[0.14em] text-ink-muted',
+  h5: 'my-3 text-xs font-semibold leading-tight text-ink',
+  h6: 'my-3 text-xs font-semibold uppercase tracking-wider text-ink-muted',
   hr: 'my-4 border-border-dim',
   li: 'my-1',
   ol: 'my-3 ml-5 list-decimal space-y-1',
   p: 'mb-3 last:mb-0',
-  pre: 'my-3 overflow-x-auto rounded-md border border-border-dim bg-surface-raised px-3 py-2 font-mono text-xs leading-6 text-ink-secondary',
-  table: 'my-4 w-full border-collapse text-left text-sm',
-  td: 'border border-border-dim px-3 py-2 align-top',
-  th: 'border border-border-dim bg-surface-raised px-3 py-2 align-top font-semibold text-ink',
+  pre: 'my-3 overflow-x-auto rounded-lg border border-border-dim bg-surface-raised px-3 py-2.5 font-mono text-xs leading-6 text-ink-secondary',
+  table: 'my-3 w-full table-fixed border-collapse text-left text-xs',
+  td: 'border border-border-dim px-2.5 py-2 align-top break-words',
+  th: 'border border-border-dim bg-surface-raised px-2.5 py-2 align-top font-semibold text-ink break-words',
   ul: 'my-3 ml-5 list-disc space-y-1',
 };
 
+const BLOCKED_HTML_TAGS = new Set([
+  'script',
+  'style',
+  'iframe',
+  'object',
+  'embed',
+  'form',
+  'input',
+  'button',
+  'textarea',
+  'select',
+  'option',
+  'noscript',
+  'img',
+  'svg',
+  'math',
+  'template',
+  'audio',
+  'video',
+  'title',
+  'meta',
+  'link',
+  'head',
+]);
+
 const SAFE_STYLE_PROPERTIES = new Set([
-  'background-color',
   'border',
   'border-bottom',
   'border-bottom-color',
@@ -39,22 +63,16 @@ const SAFE_STYLE_PROPERTIES = new Set([
   'border-radius',
   'border-right',
   'border-top',
-  'color',
   'display',
-  'font-family',
   'font-size',
   'font-style',
   'font-weight',
-  'height',
   'letter-spacing',
   'line-height',
   'margin',
   'margin-bottom',
-  'margin-left',
-  'margin-right',
   'margin-top',
   'max-width',
-  'min-width',
   'padding',
   'padding-bottom',
   'padding-left',
@@ -64,7 +82,6 @@ const SAFE_STYLE_PROPERTIES = new Set([
   'text-decoration',
   'vertical-align',
   'white-space',
-  'width',
 ]);
 
 function countCharacter(value: string, character: string) {
@@ -191,26 +208,14 @@ function renderEmailNode(node: Node, key: string, onOpenLink: (url: string) => v
 
   const element = node as Element;
   const tagName = element.tagName.toLowerCase();
+
+  if (BLOCKED_HTML_TAGS.has(tagName)) {
+    return null;
+  }
+
   const children = Array.from(element.childNodes).map((child, index) =>
     renderEmailNode(child, `${key}.${index}`, onOpenLink),
   );
-
-  if (
-    tagName === 'script' ||
-    tagName === 'style' ||
-    tagName === 'iframe' ||
-    tagName === 'object' ||
-    tagName === 'embed' ||
-    tagName === 'form' ||
-    tagName === 'input' ||
-    tagName === 'button' ||
-    tagName === 'textarea' ||
-    tagName === 'select' ||
-    tagName === 'option' ||
-    tagName === 'noscript'
-  ) {
-    return null;
-  }
 
   if (tagName === 'br') {
     return <br key={key} />;
@@ -320,20 +325,7 @@ function hasMeaningfulRenderedContent(node: Node): boolean {
   const element = node as Element;
   const tagName = element.tagName.toLowerCase();
 
-  if (
-    tagName === 'script' ||
-    tagName === 'style' ||
-    tagName === 'iframe' ||
-    tagName === 'object' ||
-    tagName === 'embed' ||
-    tagName === 'form' ||
-    tagName === 'input' ||
-    tagName === 'button' ||
-    tagName === 'textarea' ||
-    tagName === 'select' ||
-    tagName === 'option' ||
-    tagName === 'noscript'
-  ) {
+  if (BLOCKED_HTML_TAGS.has(tagName)) {
     return false;
   }
 
@@ -355,34 +347,7 @@ function renderSanitizedHtml(html: string, onOpenLink: (url: string) => void) {
   return nodes.map((node, index) => renderEmailNode(node, `html-${index}`, onOpenLink));
 }
 
-function ActionButton({
-  label,
-  onClick,
-  icon,
-  tone = 'default',
-}: {
-  label: string;
-  onClick: () => void;
-  icon: ReactNode;
-  tone?: 'default' | 'accent';
-}) {
-  return (
-    <button
-      className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${
-        tone === 'accent'
-          ? 'border-accent/20 bg-accent-bg text-accent hover:border-accent/40 hover:bg-accent-bg-strong'
-          : 'border-border bg-surface-raised text-ink-secondary hover:border-accent/40 hover:text-accent'
-      }`}
-      onClick={onClick}
-      type='button'
-    >
-      {icon}
-      {label}
-    </button>
-  );
-}
-
-function CopyableCode({ code }: { code: string }) {
+function CopyableCode({ code, label }: { code: string; label?: string }) {
   const { copied, flash } = useCopiedFlash();
 
   async function handleCopy() {
@@ -396,16 +361,26 @@ function CopyableCode({ code }: { code: string }) {
 
   return (
     <button
-      className='group flex w-full items-center justify-between gap-3 rounded-lg border border-accent/20 bg-accent-bg px-3 py-3 text-left text-accent transition-colors hover:border-accent/40 hover:bg-accent-bg-strong'
+      className='group flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border border-border bg-surface-raised px-3 py-2.5 text-left transition-colors hover:border-border hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
       onClick={() => void handleCopy()}
       type='button'
     >
       <div className='min-w-0'>
-        <p className='text-[10px] font-semibold uppercase tracking-[0.2em] text-accent/70'>Code</p>
-        <p className='mt-1 break-all font-mono text-lg font-semibold leading-tight'>{code}</p>
+        <p className='text-[10px] font-medium uppercase tracking-wider text-ink-muted'>
+          {label || 'Code'}
+        </p>
+        <p className='mt-0.5 break-all font-mono text-base font-semibold tracking-wider text-ink tabular-nums'>
+          {code}
+        </p>
       </div>
-      <span className='inline-flex shrink-0 items-center gap-1 rounded-md border border-accent/20 bg-surface px-2 py-1 text-xs font-medium text-accent transition-colors group-hover:border-accent/40'>
-        <Copy className='h-3.5 w-3.5' />
+      <span
+        className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
+          copied
+            ? 'border-success-border bg-success-bg text-success'
+            : 'border-border bg-surface text-ink-secondary group-hover:text-ink'
+        }`}
+      >
+        {copied ? <Check className='h-3 w-3' /> : <Copy className='h-3 w-3' />}
         {copied ? 'Copied' : 'Copy'}
       </span>
     </button>
@@ -414,10 +389,12 @@ function CopyableCode({ code }: { code: string }) {
 
 function FillableCode({
   code,
+  label,
   onFillCode,
   fillContext,
 }: {
   code: string;
+  label?: string;
   onFillCode: (
     code: string,
     context?: { preferredUrl?: string; preferredHostname?: string },
@@ -427,31 +404,43 @@ function FillableCode({
   const { copied, flash } = useCopiedFlash();
 
   async function handleCopy() {
-    await copyTextToClipboard(code);
-    flash();
+    try {
+      await copyTextToClipboard(code);
+      flash();
+    } catch {
+      // ignore clipboard errors
+    }
   }
 
   return (
-    <div className='grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-stretch'>
+    <div className='flex items-stretch gap-1.5'>
       <button
-        className='group flex w-full items-center justify-between gap-3 rounded-lg border border-accent/20 bg-accent-bg px-3 py-3 text-left text-accent transition-colors hover:border-accent/40 hover:bg-accent-bg-strong'
+        className='group flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2.5 rounded-lg border border-border bg-surface-raised px-3 py-2 text-left transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
         onClick={() => void handleCopy()}
         type='button'
       >
         <div className='min-w-0'>
-          <p className='text-[10px] font-semibold uppercase tracking-[0.2em] text-accent/70'>
-            Code
+          <p className='text-[10px] font-medium uppercase tracking-wider text-ink-muted'>
+            {label || 'Code'}
           </p>
-          <p className='mt-1 break-all font-mono text-lg font-semibold leading-tight'>{code}</p>
+          <p className='mt-0.5 break-all font-mono text-base font-semibold tracking-wider text-ink tabular-nums'>
+            {code}
+          </p>
         </div>
-        <span className='inline-flex shrink-0 items-center gap-1 rounded-md border border-accent/20 bg-surface px-2 py-1 text-xs font-medium text-accent transition-colors group-hover:border-accent/40'>
-          <Copy className='h-3.5 w-3.5' />
+        <span
+          className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+            copied
+              ? 'border-success-border bg-success-bg text-success'
+              : 'border-border bg-surface text-ink-secondary group-hover:text-ink'
+          }`}
+        >
+          {copied ? <Check className='h-3 w-3' /> : <Copy className='h-3 w-3' />}
           {copied ? 'Copied' : 'Copy'}
         </span>
       </button>
 
       <button
-        className='inline-flex items-center justify-center gap-1 rounded-lg border border-accent/20 bg-surface px-3 py-3 text-sm font-medium text-accent transition-colors hover:border-accent/40 hover:bg-accent-bg-strong'
+        className='inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-accent/30 bg-accent-bg px-3 py-2 text-xs font-semibold text-accent transition-colors hover:border-accent/50 hover:bg-accent-bg-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
         onClick={() => onFillCode(code, fillContext)}
         type='button'
       >
@@ -473,17 +462,47 @@ function LinkAction({
 
   return (
     <button
-      className='group flex w-full items-start gap-3 rounded-lg border border-accent/20 bg-accent-bg px-3 py-3 text-left text-accent transition-colors hover:border-accent/40 hover:bg-accent-bg-strong'
+      className='group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-accent/30 bg-accent-bg px-3 py-2.5 text-left transition-colors hover:border-accent/50 hover:bg-accent-bg-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent'
       onClick={() => onOpenLink(link.url)}
       type='button'
     >
-      <span className='mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-surface text-accent'>
+      <span className='inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent text-white'>
         <ExternalLink className='h-4 w-4' />
       </span>
       <span className='min-w-0 flex-1'>
-        <span className='block break-words font-medium leading-snug'>{link.label}</span>
-        {host && <span className='mt-1 block text-xs text-accent/70'>{host}</span>}
+        <span className='block break-words text-sm font-semibold leading-snug text-ink'>
+          {link.label}
+        </span>
+        {host && <span className='mt-0.5 block truncate text-xs text-ink-secondary'>{host}</span>}
       </span>
+    </button>
+  );
+}
+
+function SecondaryCodeChip({ code }: { code: MailboxVerificationCode }) {
+  const { copied, flash } = useCopiedFlash();
+
+  async function handleCopy() {
+    try {
+      await copyTextToClipboard(code.code);
+      flash();
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
+  return (
+    <button
+      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+        copied
+          ? 'border-success-border bg-success-bg text-success'
+          : 'border-border bg-surface-raised text-ink-secondary hover:bg-surface-hover hover:text-ink'
+      }`}
+      onClick={() => void handleCopy()}
+      type='button'
+    >
+      {copied ? <Check className='h-3 w-3' /> : <KeyRound className='h-3 w-3' />}
+      <span>{copied ? `Copied ${code.code}` : `${code.label}: ${code.code}`}</span>
     </button>
   );
 }
@@ -515,14 +534,14 @@ export function MailboxVerificationActions({
   }
 
   return (
-    <div className='border-b border-border-dim px-5 py-4'>
-      <div className='flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-muted'>
+    <div className='border-b border-border-dim bg-surface/60 px-4 py-3.5'>
+      <div className='flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-ink-muted'>
         <BadgeCheck className='h-3.5 w-3.5 text-accent' />
         <span>Recommended actions</span>
       </div>
 
       {hasPrimaryAction && (
-        <div className='mt-3 grid gap-3 lg:grid-cols-2'>
+        <div className='mt-2.5 grid gap-2.5 @lg:grid-cols-2 lg:grid-cols-2'>
           {bestLink ? (
             <div className={bestCode ? '' : 'lg:col-span-2'}>
               <LinkAction link={bestLink} onOpenLink={onOpenLink} />
@@ -542,34 +561,26 @@ export function MailboxVerificationActions({
                         }
                       : undefined
                   }
+                  label={bestCode.label}
                   onFillCode={onFillCode}
                 />
               ) : (
-                <CopyableCode code={bestCode.code} />
+                <CopyableCode code={bestCode.code} label={bestCode.label} />
               )}
-              <p className='mt-2 text-xs text-ink-muted'>{bestCode.label}</p>
             </div>
           ) : null}
         </div>
       )}
 
       {secondaryCodes.length > 0 && (
-        <div className='mt-4 rounded-lg border border-border-dim bg-surface-raised px-3 py-3'>
-          <p className='text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-muted'>
+        <div className='mt-3 border-t border-border-dim pt-2.5'>
+          <p className='text-[10px] font-medium uppercase tracking-wider text-ink-muted'>
             Secondary actions
           </p>
 
-          <div className='mt-3 flex flex-wrap gap-2'>
+          <div className='mt-2 flex flex-wrap gap-1.5'>
             {secondaryCodes.map((code) => (
-              <ActionButton
-                key={secondaryCodeKey(code)}
-                icon={<KeyRound className='h-3.5 w-3.5' />}
-                label={`${code.label}: ${code.code}`}
-                onClick={() => {
-                  void copyTextToClipboard(code.code).catch(() => undefined);
-                }}
-                tone='default'
-              />
+              <SecondaryCodeChip key={secondaryCodeKey(code)} code={code} />
             ))}
           </div>
         </div>
@@ -591,12 +602,12 @@ export function MailboxMessageBody({
   );
 
   if (htmlContent.length > 0) {
-    return <div className='space-y-1'>{htmlContent}</div>;
+    return <div className='space-y-1 break-words'>{htmlContent}</div>;
   }
 
   if (message.text) {
     return (
-      <div className='whitespace-pre-wrap break-words font-body'>
+      <div className='whitespace-pre-wrap break-words font-sans'>
         {renderTextWithLinks(message.text, onOpenLink)}
       </div>
     );

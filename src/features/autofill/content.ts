@@ -183,7 +183,7 @@ function getNearbyLabelText(element: FillableElement) {
 
 function getNearbyDobGroupingText(element: FillableElement) {
   const nameLike = [
-    element instanceof HTMLInputElement ? element.name : '',
+    element instanceof HTMLInputElement || element instanceof HTMLSelectElement ? element.name : '',
     element.id,
     element.getAttribute('aria-label') ?? '',
     element.getAttribute('autocomplete') ?? '',
@@ -384,6 +384,21 @@ type ScopeAnalysis = {
   richIdentityScope: boolean;
 };
 
+function getValueSetter(element: FillableElement) {
+  let prototype = Object.getPrototypeOf(element);
+
+  while (prototype) {
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, 'value');
+    if (descriptor?.set) {
+      return descriptor.set;
+    }
+
+    prototype = Object.getPrototypeOf(prototype);
+  }
+
+  return null;
+}
+
 function assignValue(element: FillableElement, values: string[]) {
   if (element instanceof HTMLSelectElement) {
     const matchingOption = values
@@ -416,14 +431,12 @@ function assignValue(element: FillableElement, values: string[]) {
     return false;
   }
 
-  const prototype = Object.getPrototypeOf(element) as HTMLInputElement;
-  const descriptor = Object.getOwnPropertyDescriptor(prototype, 'value');
-
-  if (!descriptor?.set) {
+  const setter = getValueSetter(element);
+  if (!setter) {
     return false;
   }
 
-  descriptor.set.call(element, values[0] ?? '');
+  setter.call(element, values[0] ?? '');
   element.dispatchEvent(new Event('input', { bubbles: true }));
   element.dispatchEvent(new Event('change', { bubbles: true }));
   return true;
@@ -507,9 +520,10 @@ function countContainedFillables(root: HTMLElement) {
 
 function getScopeRoot(element: HTMLElement) {
   let fallbackRoot: HTMLElement | null = null;
+  const ownerBody = element.ownerDocument?.body ?? document.body;
 
   for (let current = element.parentElement; current; current = current.parentElement) {
-    if (current === document.body) break;
+    if (current === ownerBody) break;
 
     const text = getScopeText(current);
     const hasEnoughFields = countContainedFillables(current) >= 2;

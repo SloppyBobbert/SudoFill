@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Copy, Inbox, Mail, Plus, RefreshCw, Settings, Trash2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Inbox,
+  Mail,
+  Plus,
+  RefreshCw,
+  Settings,
+  Trash2,
+} from 'lucide-react';
 
+import { BrandMark } from '../../components/brand-mark';
 import { ConfirmDialog } from '../../components/confirm-dialog';
 import { GithubFooter } from '../../components/github-footer';
 import { EMPTY_MAILBOX_SNAPSHOT } from './state';
@@ -9,7 +20,9 @@ import {
   copyTextToClipboard,
   fillVerificationCodeOnPage,
   formatTimestamp,
+  getExtensionUrl,
   sendMailboxCommand,
+  subscribeToMailboxSnapshots,
   toTransportFailureResponse,
   useCopiedFlash,
   useMailboxUiVisibilityReporting,
@@ -44,12 +57,12 @@ function MessageDetail({
   if (!snapshot.selectedMessage || isPendingDifferentMessage) {
     return (
       <section className='flex h-full min-h-[320px] items-center justify-center p-8 text-center'>
-        <div className='flex max-w-sm flex-col items-center gap-3 text-ink-muted'>
-          <Mail className='h-6 w-6' />
+        <div className='flex max-w-sm flex-col items-center gap-2.5 text-ink-muted'>
+          <Mail className='h-6 w-6 opacity-40' />
           <p className='text-sm'>
             {pendingMessageId || snapshot.selectedMessageId
               ? 'Loading message…'
-              : 'Pick a message to read it here.'}
+              : 'Select a message from the inbox to read it here.'}
           </p>
         </div>
       </section>
@@ -59,35 +72,41 @@ function MessageDetail({
   const message = snapshot.selectedMessage;
 
   return (
-    <section className='flex h-full min-h-[320px] flex-col'>
-      <div className='flex items-start justify-between gap-3 border-b border-border-dim px-5 py-4'>
-        <div className='min-w-0'>
-          <button
-            className='mb-3 inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-ink-muted transition-colors hover:text-ink md:hidden'
-            onClick={onBack}
-            type='button'
-          >
-            <ArrowLeft className='h-3.5 w-3.5' />
-            Back to inbox
-          </button>
-          <h2 className='break-words text-2xl font-semibold leading-tight text-ink'>
-            {message.subject}
-          </h2>
-          <p className='mt-2 break-words text-sm text-ink-secondary'>{message.from}</p>
+    <section className='flex h-full min-h-0 flex-col bg-void'>
+      <div className='shrink-0 border-b border-border-dim bg-surface/40 px-6 py-4'>
+        <button
+          className='mb-3 inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-ink-secondary transition-colors hover:text-ink md:hidden'
+          onClick={onBack}
+          type='button'
+        >
+          <ArrowLeft className='h-3.5 w-3.5' />
+          Back to inbox
+        </button>
+        <div className='flex items-start justify-between gap-4'>
+          <div className='min-w-0'>
+            <h2 className='break-words text-lg font-semibold leading-snug text-ink'>
+              {message.subject}
+            </h2>
+            <p className='mt-1 break-words text-xs text-ink-secondary'>{message.from}</p>
+          </div>
+          <span className='shrink-0 text-xs text-ink-muted tabular-nums'>
+            {formatTimestamp(message.createdAt)}
+          </span>
         </div>
-        <span className='shrink-0 text-xs text-ink-muted'>
-          {formatTimestamp(message.createdAt)}
-        </span>
       </div>
 
-      <MailboxVerificationActions
-        onFillCode={onFillCode}
-        onOpenLink={onOpenLink}
-        verification={message.verification}
-      />
+      <div className='shrink-0'>
+        <MailboxVerificationActions
+          onFillCode={onFillCode}
+          onOpenLink={onOpenLink}
+          verification={message.verification}
+        />
+      </div>
 
-      <div className='flex-1 overflow-y-auto px-5 py-5 text-sm leading-7 text-ink-secondary'>
-        <MailboxMessageBody message={message} onOpenLink={onOpenLink} />
+      <div className='min-h-0 flex-1 overflow-y-auto px-6 py-5 text-sm leading-7 text-ink-secondary'>
+        <div className='max-w-[68ch]'>
+          <MailboxMessageBody message={message} onOpenLink={onOpenLink} />
+        </div>
       </div>
     </section>
   );
@@ -96,25 +115,21 @@ function MessageDetail({
 export function MailboxPage() {
   const [snapshot, setSnapshot] = useState<MailboxSnapshot>(EMPTY_MAILBOX_SNAPSHOT);
   const [isBusy, setIsBusy] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [pendingMessageId, setPendingMessageId] = useState<string | null>(null);
   const [isVisible, setIsVisible] = useState(() => document.visibilityState === 'visible');
   const [actionStatus, setActionStatus] = useState<MailboxActionStatus>({
     tone: 'idle',
-    message: 'Mailbox ready.',
+    message: '',
     source: null,
   });
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const { copied, flash } = useCopiedFlash();
   const snapshotRef = useRef(snapshot);
-  const isPollingActive = snapshot.pollingActive;
-  const displayedStatusTone =
-    snapshot.error && actionStatus.source !== 'ui' ? 'error' : actionStatus.tone;
-  const displayedStatusMessage =
-    snapshot.error && actionStatus.source !== 'ui' ? snapshot.error : actionStatus.message;
-  const hasOpenMessage = Boolean(snapshot.selectedMessageId || pendingMessageId);
-  const mailboxUrl = chrome.runtime.getURL('mailbox.html');
-  const settingsUrl = chrome.runtime.getURL('options.html');
+
+  const mailboxUrl = getExtensionUrl('mailbox.html');
+  const settingsUrl = getExtensionUrl('options.html');
 
   useEffect(() => {
     snapshotRef.current = snapshot;
@@ -145,13 +160,20 @@ export function MailboxPage() {
       }
     }
 
+    const unsubscribe = subscribeToMailboxSnapshots((nextSnapshot) => {
+      if (!disposed) {
+        setSnapshot(nextSnapshot);
+      }
+    });
+
     void loadState();
-    const interval = window.setInterval(loadState, isVisible ? 500 : 1000);
+    const interval = window.setInterval(loadState, 5_000);
     return () => {
       disposed = true;
+      unsubscribe();
       window.clearInterval(interval);
     };
-  }, [isVisible]);
+  }, []);
 
   useEffect(() => {
     if (!snapshot.selectedMessageId) {
@@ -165,8 +187,8 @@ export function MailboxPage() {
     }
 
     const timeout = window.setTimeout(() => {
-      setActionStatus({ tone: 'idle', message: 'Mailbox ready.', source: null });
-    }, 2200);
+      setActionStatus({ tone: 'idle', message: '', source: null });
+    }, 2600);
 
     return () => {
       window.clearTimeout(timeout);
@@ -176,6 +198,9 @@ export function MailboxPage() {
   async function runCommand(command: MailboxCommand) {
     if (command.type === 'mailbox:open-message') {
       setPendingMessageId(command.messageId);
+    }
+    if (command.type === 'mailbox:refresh') {
+      setIsRefreshing(true);
     }
 
     setIsBusy(true);
@@ -196,7 +221,7 @@ export function MailboxPage() {
           source: 'mailbox',
         });
       } else if (command.type === 'mailbox:refresh') {
-        setActionStatus({ tone: 'success', message: 'Mailbox refreshed.', source: 'mailbox' });
+        setActionStatus({ tone: 'success', message: 'Mailbox synced.', source: 'mailbox' });
       } else if (command.type === 'mailbox:discard') {
         setActionStatus({ tone: 'success', message: 'Mailbox discarded.', source: 'mailbox' });
       }
@@ -208,21 +233,11 @@ export function MailboxPage() {
       if (command.type === 'mailbox:open-message') {
         setPendingMessageId(null);
       }
+      if (command.type === 'mailbox:refresh') {
+        setIsRefreshing(false);
+      }
       setIsBusy(false);
     }
-  }
-
-  function openDiscardConfirm() {
-    setDiscardConfirmOpen(true);
-  }
-
-  function closeDiscardConfirm() {
-    setDiscardConfirmOpen(false);
-  }
-
-  async function confirmDiscardMailbox() {
-    setDiscardConfirmOpen(false);
-    await runCommand({ type: 'mailbox:discard' });
   }
 
   async function copyAddress() {
@@ -233,7 +248,7 @@ export function MailboxPage() {
     try {
       await copyTextToClipboard(snapshot.address);
       flash();
-      setActionStatus({ tone: 'success', message: 'Address copied to clipboard.', source: 'ui' });
+      setActionStatus({ tone: 'success', message: 'Address copied.', source: 'ui' });
     } catch {
       setActionStatus({
         tone: 'error',
@@ -274,256 +289,286 @@ export function MailboxPage() {
     }
   }
 
+  const bannerError =
+    snapshot.error ?? (actionStatus.tone === 'error' ? actionStatus.message : null);
+
   return (
-    <main className='min-h-screen bg-void font-body text-ink antialiased'>
-      <div className='mx-auto flex min-h-screen w-full max-w-[1680px] flex-col px-3 py-3 sm:px-4 sm:py-4 lg:px-6'>
-        <header className='mb-3 flex min-h-14 flex-wrap items-center justify-between gap-3 border-b border-border-dim px-1 pb-3'>
-          <div className='flex min-w-0 items-center gap-3'>
-            <div className='flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-white'>
-              <Mail className='h-4 w-4' />
-            </div>
-            <div className='min-w-0'>
-              <h1 className='truncate text-lg font-semibold tracking-tight text-ink'>
-                SudoFill Mail
-              </h1>
-              <p className='text-xs text-ink-muted'>
-                Temporary inbox for signups and verification links
-              </p>
-            </div>
+    <main className='flex h-screen min-h-0 flex-col bg-void font-sans text-ink antialiased'>
+      <header className='flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border-dim bg-surface px-5'>
+        <div className='flex min-w-0 items-center gap-3'>
+          <BrandMark className='h-7 w-7 shrink-0' />
+          <div className='min-w-0'>
+            <h1 className='truncate text-sm font-semibold tracking-tight text-ink'>SudoFill</h1>
           </div>
+        </div>
 
-          <div className='flex flex-wrap items-center gap-2'>
-            <nav className='flex items-center gap-1 rounded-lg border border-border-dim bg-surface-raised p-1'>
-              <a
-                className='inline-flex items-center gap-2 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white'
-                href={mailboxUrl}
-              >
-                <Mail className='h-4 w-4' />
-                Mailbox
-              </a>
-              <a
-                className='inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink'
-                href={settingsUrl}
-              >
-                <Settings className='h-4 w-4' />
-                Settings
-              </a>
-            </nav>
-            {snapshot.unreadCount > 0 && (
-              <span className='inline-flex items-center gap-1.5 rounded-full border border-unread/25 bg-unread-bg px-3 py-1.5 text-xs font-medium text-unread'>
-                <span className='inline-block h-1.5 w-1.5 rounded-full bg-unread' />
-                {snapshot.unreadCount} unread
-              </span>
-            )}
-          </div>
-        </header>
-
-        {snapshot.error && (
-          <div className='mb-3 rounded-md border border-danger-border bg-danger-bg px-4 py-3 text-sm text-danger'>
-            <p>{snapshot.error}</p>
-            {snapshot.diagnostics && (
-              <p className='mt-1 text-[10px] uppercase tracking-[0.16em] text-danger/80'>
-                {snapshot.diagnostics.command ?? 'mailbox'}
-                {snapshot.diagnostics.phase ? ` · ${snapshot.diagnostics.phase}` : ''}
-                {snapshot.diagnostics.errorType ? ` · ${snapshot.diagnostics.errorType}` : ''}
-              </p>
-            )}
-          </div>
-        )}
-
-        <div
-          className={`grid min-h-0 flex-1 overflow-hidden rounded-xl border border-border-dim bg-surface/96 ${
-            hasOpenMessage
-              ? 'lg:grid-cols-[220px_minmax(260px,320px)_minmax(0,1fr)]'
-              : 'lg:grid-cols-[220px_minmax(340px,420px)_minmax(0,1fr)]'
-          }`}
+        <nav
+          aria-label='Primary navigation'
+          className='flex items-center gap-1 rounded-lg border border-border-dim bg-void p-1'
         >
-          <aside className='border-b border-border-dim px-4 py-4 lg:border-r lg:border-b-0'>
-            <p className='text-[10px] font-semibold uppercase tracking-[0.22em] text-ink-muted'>
-              Mailbox
-            </p>
+          <a
+            className='inline-flex items-center gap-1.5 rounded-md bg-surface-raised px-3 py-1 text-xs font-semibold text-ink'
+            href={mailboxUrl}
+          >
+            <Mail className='h-3.5 w-3.5 text-accent' />
+            Mailbox
+          </a>
+          <a
+            className='inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface hover:text-ink'
+            href={settingsUrl}
+          >
+            <Settings className='h-3.5 w-3.5' />
+            Settings
+          </a>
+        </nav>
+
+        <div className='flex items-center gap-2'>
+          <span className='inline-flex items-center gap-1.5 rounded-full border border-border-dim bg-void px-2.5 py-1 text-[11px] font-medium text-ink-secondary'>
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                snapshot.status === 'active'
+                  ? 'bg-success'
+                  : snapshot.status === 'error'
+                    ? 'bg-danger'
+                    : 'bg-ink-muted'
+              }`}
+            />
+            {snapshot.status === 'active'
+              ? 'Active'
+              : snapshot.status === 'creating'
+                ? 'Creating'
+                : snapshot.status === 'error'
+                  ? 'Error'
+                  : 'Idle'}
+          </span>
+          {snapshot.unreadCount > 0 && (
+            <span className='inline-flex items-center rounded-full bg-unread-bg px-2.5 py-1 text-[11px] font-semibold text-unread tabular-nums'>
+              {snapshot.unreadCount} unread
+            </span>
+          )}
+        </div>
+      </header>
+
+      {bannerError && (
+        <div
+          className='flex shrink-0 items-center justify-between gap-3 border-b border-danger-border bg-danger-bg px-5 py-2 text-xs text-danger'
+          role='alert'
+        >
+          <span>{bannerError}</span>
+          {snapshot.diagnostics && (
+            <span className='font-mono text-[10px] uppercase tracking-wider text-danger/80'>
+              {snapshot.diagnostics.command ?? 'mailbox'}
+              {snapshot.diagnostics.phase ? ` · ${snapshot.diagnostics.phase}` : ''}
+              {snapshot.diagnostics.errorType ? ` · ${snapshot.diagnostics.errorType}` : ''}
+            </span>
+          )}
+        </div>
+      )}
+
+      <div className='grid min-h-0 flex-1 lg:grid-cols-[260px_340px_minmax(0,1fr)]'>
+        <aside className='flex flex-col justify-between border-b border-border-dim bg-surface/50 p-4 lg:border-r lg:border-b-0'>
+          <div className='space-y-4'>
             {snapshot.address ? (
               <>
-                <p className='mt-3 text-xs font-medium uppercase tracking-[0.18em] text-ink-muted'>
-                  Address
-                </p>
-                <p className='mt-2 break-all text-sm font-semibold text-accent'>
-                  {snapshot.address}
-                </p>
-                <div className='mt-4 flex flex-col gap-2'>
+                <div>
+                  <p className='text-[10px] font-semibold uppercase tracking-wider text-ink-muted'>
+                    Active address
+                  </p>
+                  <div className='mt-2 rounded-lg border border-border bg-void p-2.5'>
+                    <p className='break-all font-mono text-xs font-medium text-ink'>
+                      {snapshot.address}
+                    </p>
+                  </div>
+                </div>
+
+                <div className='grid gap-2'>
                   <button
-                    className='inline-flex cursor-pointer items-center justify-center gap-2 rounded-md border border-border px-3 py-2 text-sm font-medium text-ink-secondary transition-colors hover:border-accent/40 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40'
+                    className={`inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                      copied
+                        ? 'border-success-border bg-success-bg text-success'
+                        : 'border-border bg-surface-raised text-ink hover:bg-surface-hover'
+                    }`}
                     disabled={isBusy}
                     onClick={() => void copyAddress()}
                     type='button'
                   >
-                    <Copy className='h-4 w-4' />
-                    {copied ? 'Copied' : 'Copy address'}
+                    {copied ? <Check className='h-3.5 w-3.5' /> : <Copy className='h-3.5 w-3.5' />}
+                    {copied ? 'Copied address' : 'Copy address'}
                   </button>
                   <button
-                    className='inline-flex items-center justify-center gap-2 rounded-md border border-border-dim bg-surface-raised px-3 py-2 text-sm font-medium text-ink-muted opacity-80'
-                    disabled
-                    type='button'
-                  >
-                    Autofill from popup
-                  </button>
-                  <button
-                    className='inline-flex cursor-pointer items-center justify-center gap-2 rounded-md border border-border px-3 py-2 text-sm font-medium text-ink-secondary transition-colors hover:border-ink-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
+                    className='inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-border bg-surface-raised text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
                     disabled={isBusy}
                     onClick={() => void runCommand({ type: 'mailbox:refresh' })}
                     type='button'
                   >
-                    <RefreshCw
-                      className={`h-4 w-4 ${isBusy || isPollingActive ? 'animate-[spin_2s_linear_infinite]' : ''}`}
-                    />
-                    Refresh
+                    <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                    Refresh inbox
                   </button>
                   <button
-                    className='inline-flex cursor-pointer items-center justify-center gap-2 rounded-md border border-border px-3 py-2 text-sm font-medium text-ink-muted transition-colors hover:border-danger-border hover:text-danger disabled:cursor-not-allowed disabled:opacity-40'
+                    className='inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-border-dim bg-transparent text-xs font-medium text-ink-muted transition-colors hover:border-danger-border hover:bg-danger-bg hover:text-danger disabled:cursor-not-allowed disabled:opacity-40'
                     disabled={isBusy}
-                    onClick={openDiscardConfirm}
+                    onClick={() => setDiscardConfirmOpen(true)}
                     type='button'
                   >
-                    <Trash2 className='h-4 w-4' />
+                    <Trash2 className='h-3.5 w-3.5' />
                     Discard mailbox
                   </button>
                 </div>
               </>
             ) : (
-              <div className='mt-4 rounded-md border border-border-dim bg-surface-raised p-4'>
-                <p className='text-sm leading-relaxed text-ink-secondary'>
-                  Create a temp mailbox to start collecting verification emails.
+              <div className='rounded-xl border border-border-dim bg-surface p-4'>
+                <p className='text-xs font-semibold text-ink'>New temporary inbox</p>
+                <p className='mt-1 text-xs leading-relaxed text-ink-secondary'>
+                  Generate a disposable Mail.tm address for this browser session.
                 </p>
                 <button
-                  className='mt-4 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-accent px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50'
+                  className='mt-3.5 inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-accent px-3 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50'
                   disabled={isBusy || snapshot.status === 'creating'}
                   onClick={() => void runCommand({ type: 'mailbox:create' })}
                   type='button'
                 >
-                  <Plus className='h-4 w-4' />
-                  {snapshot.status === 'creating' ? 'Creating...' : 'Create temp email'}
+                  <Plus className='h-3.5 w-3.5' />
+                  {snapshot.status === 'creating' ? 'Creating…' : 'Create temp email'}
                 </button>
               </div>
             )}
 
-            <div className='mt-5 border-t border-border-dim pt-4'>
-              <p className='text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-muted'>
-                Status
-              </p>
-              <p className='mt-2 text-sm text-ink-secondary'>
-                {snapshot.lastCheckedAt
-                  ? `Last checked ${formatTimestamp(snapshot.lastCheckedAt)}`
-                  : 'Not checked yet'}
-              </p>
-              <p
-                className={`mt-2 text-sm ${
-                  displayedStatusTone === 'error'
-                    ? 'text-danger'
-                    : displayedStatusTone === 'success'
-                      ? 'text-accent'
-                      : 'text-ink-muted'
-                }`}
-              >
-                {displayedStatusMessage}
-              </p>
-              <p className='mt-2 text-xs leading-relaxed text-ink-muted'>
-                The full-page inbox is for reading mail. Autofill works from the popup or sidebar on
-                the site tab you want to fill.
+            <div className='space-y-1.5 border-t border-border-dim pt-3.5 text-xs'>
+              <div className='flex items-center justify-between text-ink-muted'>
+                <span>Last checked</span>
+                <span className='text-ink-secondary tabular-nums'>
+                  {snapshot.lastCheckedAt ? formatTimestamp(snapshot.lastCheckedAt) : 'Not yet'}
+                </span>
+              </div>
+              <div className='flex items-center justify-between text-ink-muted'>
+                <span>Storage</span>
+                <span className='text-ink-secondary'>Session-only</span>
+              </div>
+              {actionStatus.tone === 'success' && (
+                <p className='pt-1 text-xs font-medium text-success'>{actionStatus.message}</p>
+              )}
+              <p className='pt-2 text-[11px] leading-relaxed text-ink-muted'>
+                Trigger autofill from the SudoFill popup or side panel while viewing a signup page.
               </p>
             </div>
-          </aside>
+          </div>
 
-          <section
-            className={`border-b border-border-dim lg:border-r lg:border-b-0 ${
-              mobileDetailOpen ? 'hidden md:block' : ''
-            }`}
-          >
-            <div className='flex items-center justify-between border-b border-border-dim px-4 py-3'>
-              <div className='flex items-center gap-2'>
-                <Inbox className='h-4 w-4 text-accent' />
-                <p className='text-sm font-semibold text-ink'>Inbox</p>
-              </div>
-              <span className='text-xs text-ink-muted'>
-                {snapshot.messages.length} {snapshot.messages.length === 1 ? 'message' : 'messages'}
+          <GithubFooter className='mt-4 justify-start' />
+        </aside>
+
+        <section
+          className={`flex min-h-0 flex-col border-b border-border-dim lg:border-r lg:border-b-0 ${
+            mobileDetailOpen ? 'hidden md:flex' : ''
+          }`}
+        >
+          <div className='flex h-11 shrink-0 items-center justify-between border-b border-border-dim px-4'>
+            <div className='flex items-center gap-2'>
+              <Inbox className='h-3.5 w-3.5 text-accent' />
+              <span className='text-xs font-semibold text-ink'>Inbox</span>
+              <span className='rounded-full bg-surface-raised px-1.5 py-0.5 text-[10px] font-medium text-ink-secondary tabular-nums'>
+                {snapshot.messages.length}
               </span>
             </div>
+            {snapshot.address && (
+              <button
+                aria-label='Refresh inbox'
+                className='inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40'
+                disabled={isBusy}
+                onClick={() => void runCommand({ type: 'mailbox:refresh' })}
+                title='Refresh inbox'
+                type='button'
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              </button>
+            )}
+          </div>
 
+          <div className='min-h-0 flex-1 overflow-y-auto'>
             {snapshot.messages.length > 0 ? (
               <div className='divide-y divide-border-dim'>
-                {snapshot.messages.map((message) => (
-                  <button
-                    key={message.id}
-                    className={`group flex w-full cursor-pointer items-start gap-3 border-l-2 px-4 py-3 text-left transition-colors ${
-                      pendingMessageId === message.id || snapshot.selectedMessageId === message.id
-                        ? 'border-accent bg-accent-bg/40'
-                        : 'border-transparent hover:bg-surface-hover/80'
-                    }`}
-                    disabled={isBusy}
-                    onClick={() =>
-                      void runCommand({ type: 'mailbox:open-message', messageId: message.id })
-                    }
-                    type='button'
-                  >
-                    <div className='mt-1 flex w-2 shrink-0 justify-center'>
-                      {!message.seen && (
-                        <span className='inline-block h-1.5 w-1.5 rounded-full bg-unread' />
-                      )}
-                    </div>
-                    <div className='min-w-0 flex-1'>
-                      <div className='flex items-baseline justify-between gap-3'>
-                        <p
-                          className={`truncate text-sm ${!message.seen ? 'font-semibold text-ink' : 'font-medium text-ink-secondary'}`}
-                        >
-                          {message.subject}
-                        </p>
-                        <span className='shrink-0 text-[11px] text-ink-muted'>
-                          {formatTimestamp(message.createdAt)}
-                        </span>
+                {snapshot.messages.map((message) => {
+                  const isActive =
+                    pendingMessageId === message.id || snapshot.selectedMessageId === message.id;
+
+                  return (
+                    <button
+                      key={message.id}
+                      className={`group flex w-full cursor-pointer items-start gap-2.5 border-l-2 px-4 py-3 text-left transition-colors ${
+                        isActive
+                          ? 'border-accent bg-surface-raised'
+                          : 'border-transparent hover:bg-surface'
+                      }`}
+                      disabled={isBusy}
+                      onClick={() =>
+                        void runCommand({ type: 'mailbox:open-message', messageId: message.id })
+                      }
+                      type='button'
+                    >
+                      <div className='mt-1.5 flex w-2 shrink-0 justify-center'>
+                        {!message.seen && (
+                          <span className='inline-block h-1.5 w-1.5 rounded-full bg-unread' />
+                        )}
                       </div>
-                      <p className='mt-1 truncate text-xs text-ink-muted'>{message.from}</p>
-                      <p className='mt-1 line-clamp-2 text-sm text-ink-secondary'>
-                        {message.intro}
-                      </p>
-                    </div>
-                  </button>
-                ))}
+                      <div className='min-w-0 flex-1'>
+                        <div className='flex items-baseline justify-between gap-2'>
+                          <p
+                            className={`truncate text-xs ${
+                              !message.seen
+                                ? 'font-semibold text-ink'
+                                : 'font-medium text-ink-secondary'
+                            }`}
+                          >
+                            {message.subject}
+                          </p>
+                          <span className='shrink-0 text-[10px] text-ink-muted tabular-nums'>
+                            {formatTimestamp(message.createdAt)}
+                          </span>
+                        </div>
+                        <p className='mt-0.5 truncate text-[11px] text-ink-muted'>{message.from}</p>
+                        <p className='mt-1 line-clamp-2 text-xs text-ink-secondary'>
+                          {message.intro}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             ) : (
-              <div className='flex min-h-[320px] flex-col items-center justify-center gap-4 px-6 text-center text-ink-muted'>
+              <div className='flex h-full min-h-[260px] flex-col items-center justify-center gap-3 px-6 text-center text-ink-muted'>
                 <Mail className='h-6 w-6 opacity-30' />
                 <div className='space-y-1'>
-                  <p className='text-sm text-ink'>No messages yet</p>
-                  <p className='max-w-xs text-xs'>
-                    Keep this tab open while signing up, then refresh or wait for new mail.
+                  <p className='text-xs font-medium text-ink-secondary'>No messages yet</p>
+                  <p className='max-w-xs text-[11px] leading-relaxed'>
+                    Keep this tab open while signing up, then refresh or wait for incoming mail.
                   </p>
                 </div>
                 {!snapshot.address && (
                   <button
-                    className='inline-flex cursor-pointer items-center justify-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50'
+                    className='mt-1 inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50'
                     disabled={isBusy || snapshot.status === 'creating'}
                     onClick={() => void runCommand({ type: 'mailbox:create' })}
                     type='button'
                   >
-                    <Plus className='h-4 w-4' />
-                    {snapshot.status === 'creating' ? 'Creating...' : 'Create temp email'}
+                    <Plus className='h-3.5 w-3.5' />
+                    {snapshot.status === 'creating' ? 'Creating…' : 'Create temp email'}
                   </button>
                 )}
               </div>
             )}
-          </section>
-
-          <div className={mobileDetailOpen ? 'block' : 'hidden md:block'}>
-            <MessageDetail
-              onBack={() => setMobileDetailOpen(false)}
-              onFillCode={handleFillCode}
-              onOpenLink={(url) => void runCommand({ type: 'mailbox:open-link', url })}
-              pendingMessageId={pendingMessageId}
-              snapshot={snapshot}
-            />
           </div>
-        </div>
+        </section>
 
-        <GithubFooter className='mt-4 pb-4' />
+        <div
+          className={`min-h-0 flex-1 ${mobileDetailOpen ? 'flex flex-col' : 'hidden md:flex md:flex-col'}`}
+        >
+          <MessageDetail
+            onBack={() => setMobileDetailOpen(false)}
+            onFillCode={handleFillCode}
+            onOpenLink={(url) => void runCommand({ type: 'mailbox:open-link', url })}
+            pendingMessageId={pendingMessageId}
+            snapshot={snapshot}
+          />
+        </div>
       </div>
 
       <ConfirmDialog
@@ -531,8 +576,11 @@ export function MailboxPage() {
         confirmLabel='Discard'
         confirmTone='danger'
         description='This deletes the mailbox and all messages. They cannot be recovered.'
-        onCancel={closeDiscardConfirm}
-        onConfirm={() => void confirmDiscardMailbox()}
+        onCancel={() => setDiscardConfirmOpen(false)}
+        onConfirm={() => {
+          setDiscardConfirmOpen(false);
+          void runCommand({ type: 'mailbox:discard' });
+        }}
         open={discardConfirmOpen}
         title='Discard this email?'
       />

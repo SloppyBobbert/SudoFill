@@ -3,12 +3,67 @@
 (() => {
   const API_BASE_URL = 'https://api.mail.tm';
   const STORAGE_KEY = 'sudofill.pages.mailbox.session';
-  const POLL_INTERVAL_MS = 15000;
+  const POLL_INTERVAL_MS = 8000;
   const MOBILE_BREAKPOINT = '(max-width: 840px)';
-  const CODE_PATTERN =
-    /\b(?:code|verification|otp|auth|pin|passcode)\D{0,24}([A-Z0-9-]{4,10}|\d{4,8})\b/i;
-  const FALLBACK_CODE_PATTERN = /\b\d{4,8}\b/g;
   const LINK_PATTERN = /https?:\/\/[^\s"'<>]+/gi;
+  const HTML_LINK_PATTERN = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const CODE_LINE_PATTERNS = [
+    /(?:verification|security|sign[- ]?in|login|one[- ]?time|passcode|otp)[^\n\r]{0,24}?code[^\n\r]{0,12}?\b([A-Z0-9]{4,8}(?:-[A-Z0-9]{2,8})+)\b/gi,
+    /(?:verification|security|sign[- ]?in|login|one[- ]?time|passcode|otp)[^\n\r]{0,24}?code[^\n\r]{0,12}?\b([A-Z0-9]{4,10})\b/gi,
+    /code[^\n\r]{0,12}?\b([A-Z0-9]{4,8}(?:-[A-Z0-9]{2,8})+)\b/gi,
+    /code[^\n\r]{0,12}?\b([A-Z0-9]{4,10})\b/gi,
+  ];
+  const POSITIVE_CUES = [
+    'verify',
+    'verification',
+    'confirm',
+    'activate',
+    'magic link',
+    'sign in',
+    'sign-in',
+    'signin',
+    'login',
+    'one-time',
+    'passcode',
+    'otp',
+    'token',
+    'auth',
+  ];
+  const NEGATIVE_CUES = [
+    'unsubscribe',
+    'privacy',
+    'terms',
+    'support',
+    'help',
+    'preference',
+    'settings',
+    'cdn-cgi',
+    'track',
+  ];
+  const BLOCKED_HTML_TAGS = new Set([
+    'script',
+    'style',
+    'iframe',
+    'object',
+    'embed',
+    'form',
+    'input',
+    'button',
+    'textarea',
+    'select',
+    'option',
+    'noscript',
+    'img',
+    'svg',
+    'math',
+    'template',
+    'audio',
+    'video',
+    'title',
+    'meta',
+    'link',
+    'head',
+  ]);
 
   const elements = {
     shell: document.querySelector('[data-shell]'),
@@ -25,16 +80,19 @@
     detailEmpty: document.querySelector('[data-detail-empty]'),
     detailView: document.querySelector('[data-detail-view]'),
     detailBack: document.querySelector('[data-detail-back]'),
+    detailActionsPanel: document.querySelector('[data-detail-actions-panel]'),
     detailPrimary: document.querySelector('[data-detail-primary]'),
     detailSecondary: document.querySelector('[data-detail-secondary]'),
     detailSubject: document.querySelector('[data-detail-subject]'),
     detailFrom: document.querySelector('[data-detail-from]'),
     detailTime: document.querySelector('[data-detail-time]'),
-    detailActions: document.querySelector('[data-detail-actions]'),
     detailBody: document.querySelector('[data-detail-body]'),
     detailMeta: document.querySelector('[data-detail-meta]'),
     footer: document.querySelector('[data-mailbox-footer]'),
     messageTemplate: document.querySelector('#message-row-template'),
+    discardDialog: document.querySelector('[data-discard-dialog]'),
+    discardCancel: document.querySelector('[data-discard-cancel]'),
+    discardConfirm: document.querySelector('[data-discard-confirm]'),
   };
 
   const state = {
@@ -43,9 +101,10 @@
     selectedMessageId: null,
     selectedMessage: null,
     unreadIds: new Set(),
+    locallyReadIds: new Set(),
     pollTimer: null,
     busy: false,
-    statusText: 'Ready',
+    statusText: 'Idle',
     statusTone: 'neutral',
     lastCheckedAt: null,
     refreshInboxInFlight: null,
@@ -83,7 +142,6 @@
   function setBusy(busy) {
     state.busy = busy;
     renderActionStates();
-
     elements.messageList?.setAttribute('aria-busy', String(busy));
   }
 
@@ -124,12 +182,14 @@
     const pollingOn = Boolean(state.pollTimer);
 
     if (elements.availability) {
-      elements.availability.textContent = state.statusText;
+      elements.availability.textContent = hasSession ? 'Active' : 'Idle';
     }
 
     if (elements.banner) {
-      const isIdleReady = state.statusText === 'Ready' && state.statusTone === 'neutral';
-      elements.banner.hidden = isIdleReady;
+      const isNeutralIdle =
+        (state.statusText === 'Idle' || state.statusText === 'Ready') &&
+        state.statusTone === 'neutral';
+      elements.banner.hidden = isNeutralIdle;
       elements.banner.dataset.tone = state.statusTone;
       elements.banner.textContent = state.statusText;
     }
@@ -143,41 +203,73 @@
     }
 
     if (elements.count) {
-      elements.count.textContent = `${state.messages.length} ${state.messages.length === 1 ? 'message' : 'messages'}`;
+      elements.count.textContent = String(state.messages.length);
     }
 
     if (elements.address) {
-      elements.address.textContent =
-        state.session?.address ?? 'Create a temporary mailbox to begin.';
+      elements.address.textContent = state.session?.address ?? 'No active mailbox';
     }
 
     if (elements.disclaimer) {
       elements.disclaimer.textContent = hasSession
-        ? 'Web mailbox version. Verification links and codes work here, but extension-only actions stay in the add-on.'
-        : 'Web mailbox version. Create an inbox to start collecting verification mail.';
+        ? 'Web demo powered by Mail.tm. Verification links and codes work here; form autofill stays in the extension.'
+        : 'Web demo powered by Mail.tm. Form autofill and in-page code fill require the SudoFill extension.';
     }
 
     if (elements.lastChecked) {
       elements.lastChecked.textContent = state.lastCheckedAt
-        ? `Last checked ${formatTimestamp(state.lastCheckedAt)}`
+        ? formatTimestamp(state.lastCheckedAt)
         : 'Not checked yet';
     }
 
     if (elements.statusCopy) {
-      elements.statusCopy.textContent = hasSession
-        ? state.statusText
-        : 'Create a temp mailbox to start collecting verification emails.';
+      elements.statusCopy.textContent = state.statusText;
     }
 
     if (elements.footer) {
       elements.footer.textContent = hasSession
-        ? `Web mailbox version · ${state.session.address}`
-        : 'Web mailbox version';
+        ? `Web mailbox demo · ${state.session.address}`
+        : 'Web mailbox demo · Powered by Mail.tm';
     }
 
     elements.shell?.setAttribute('data-mailbox-state', hasSession ? 'active' : 'empty');
     renderLayout();
     renderActionStates();
+  }
+
+  function decodeHtmlEntities(value) {
+    return String(value ?? '')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&#x([0-9a-f]+);/gi, (match, hex) => {
+        const code = Number.parseInt(hex, 16);
+        return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+          ? String.fromCodePoint(code)
+          : match;
+      })
+      .replace(/&#(\d+);/g, (match, decimal) => {
+        const code = Number.parseInt(decimal, 10);
+        return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+          ? String.fromCodePoint(code)
+          : match;
+      })
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'");
+  }
+
+  function stripHtml(value) {
+    return decodeHtmlEntities(
+      String(value ?? '')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/p>/gi, '\n')
+        .replace(/<[^>]+>/g, ' '),
+    )
+      .replace(/[ \t]+/g, ' ')
+      .trim();
   }
 
   function getHostname(url) {
@@ -186,6 +278,24 @@
     } catch {
       return '';
     }
+  }
+
+  function isLikelyAssetUrl(url) {
+    return /\.(?:png|jpe?g|gif|svg|webp|css|js)(?:$|[?#])/i.test(url);
+  }
+
+  function isOpenableUrl(url) {
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  }
+
+  function scoreTextCues(value, cues, weight) {
+    const normalized = String(value ?? '').toLowerCase();
+    return cues.reduce((sum, cue) => sum + (normalized.includes(cue) ? weight : 0), 0);
   }
 
   function createTextBlock(className, text) {
@@ -208,7 +318,7 @@
     const body = document.createElement('span');
     body.className = 'verification-card-body';
     body.append(
-      createTextBlock('verification-card-kicker', 'Open link'),
+      createTextBlock('verification-card-kicker', 'Recommended link'),
       createTextBlock('verification-card-title', url),
     );
 
@@ -225,28 +335,31 @@
     const button = document.createElement('button');
     button.className = 'verification-card verification-card--code';
     button.type = 'button';
-    button.addEventListener('click', () => void copyToClipboard(code, 'Code copied.'));
 
     const body = document.createElement('span');
     body.className = 'verification-card-body';
     body.append(
-      createTextBlock('verification-card-kicker', 'Copy code'),
+      createTextBlock('verification-card-kicker', label || 'Verification code'),
       createTextBlock('verification-card-title verification-card-title--code', code),
     );
-
-    const labelNode = document.createElement('span');
-    labelNode.className = 'verification-card-hint';
-    labelNode.textContent = label || 'Verification code';
 
     const action = document.createElement('span');
     action.className = 'verification-card-action';
     action.textContent = 'Copy';
 
-    const meta = document.createElement('span');
-    meta.className = 'verification-card-meta';
-    meta.append(labelNode, action);
+    button.addEventListener('click', async () => {
+      const ok = await copyToClipboard(code, 'Verification code copied.');
+      if (ok) {
+        action.textContent = 'Copied';
+        action.classList.add('is-copied');
+        window.setTimeout(() => {
+          action.textContent = 'Copy';
+          action.classList.remove('is-copied');
+        }, 1500);
+      }
+    });
 
-    button.append(body, meta);
+    button.append(body, action);
     return button;
   }
 
@@ -254,7 +367,7 @@
     const button = document.createElement('button');
     button.className = `verification-mini-action verification-mini-action--${tone}`;
     button.type = 'button';
-    button.addEventListener('click', () => onClick());
+    button.addEventListener('click', () => onClick(button));
 
     const text = document.createElement('span');
     text.className = 'verification-mini-action-label';
@@ -272,7 +385,7 @@
     return button;
   }
 
-  function renderVerificationActions(detail, verification) {
+  function renderVerificationActions(verification) {
     if (elements.detailPrimary) {
       elements.detailPrimary.innerHTML = '';
     }
@@ -280,27 +393,31 @@
       elements.detailSecondary.innerHTML = '';
     }
 
-    const primaryGrid = document.createElement('div');
-    primaryGrid.className = 'detail-primary-grid';
+    const hasPrimary = Boolean(verification.bestLink || verification.bestCode);
+    const extraLinks = verification.links.filter((link) => link !== verification.bestLink);
+    const extraCodes = verification.codes.filter((code) => code !== verification.bestCode);
+    const hasSecondary = extraLinks.length > 0 || extraCodes.length > 0;
 
-    if (verification.bestLink) {
-      primaryGrid.append(createVerificationLinkCard(verification.bestLink));
+    if (elements.detailActionsPanel) {
+      elements.detailActionsPanel.hidden = !hasPrimary && !hasSecondary;
     }
 
-    if (verification.bestCode) {
-      primaryGrid.append(
-        createVerificationCodeCard(verification.bestCode, 'Primary verification code'),
-      );
-    }
+    if (hasPrimary && elements.detailPrimary) {
+      const primaryGrid = document.createElement('div');
+      primaryGrid.className = 'detail-primary-grid';
 
-    if (elements.detailPrimary && primaryGrid.childNodes.length > 0) {
+      if (verification.bestLink) {
+        primaryGrid.append(createVerificationLinkCard(verification.bestLink));
+      }
+
+      if (verification.bestCode) {
+        primaryGrid.append(createVerificationCodeCard(verification.bestCode, 'Verification code'));
+      }
+
       elements.detailPrimary.append(primaryGrid);
     }
 
-    const extraLinks = verification.links.filter((link) => link !== verification.bestLink);
-    const extraCodes = verification.codes.filter((code) => code !== verification.bestCode);
-
-    if ((extraLinks.length || extraCodes.length) && elements.detailSecondary) {
+    if (hasSecondary && elements.detailSecondary) {
       const wrapper = document.createElement('div');
       wrapper.className = 'verification-secondary-group';
 
@@ -309,42 +426,32 @@
       title.textContent = 'More actions';
       wrapper.append(title);
 
-      if (extraLinks.length) {
-        const links = document.createElement('div');
-        links.className = 'verification-secondary-list';
+      const list = document.createElement('div');
+      list.className = 'verification-secondary-list';
 
-        extraLinks.forEach((link, index) => {
-          links.append(
-            createVerificationMiniAction({
-              label: 'Open extra link',
-              detail: getHostname(link) || `Link ${index + 2}`,
-              tone: 'link',
-              onClick: () => window.open(link, '_blank', 'noopener,noreferrer'),
-            }),
-          );
-        });
+      extraLinks.forEach((link, index) => {
+        list.append(
+          createVerificationMiniAction({
+            label: getHostname(link) || `Link ${index + 2}`,
+            detail: 'Open link',
+            tone: 'link',
+            onClick: () => window.open(link, '_blank', 'noopener,noreferrer'),
+          }),
+        );
+      });
 
-        wrapper.append(links);
-      }
+      extraCodes.forEach((code) => {
+        list.append(
+          createVerificationMiniAction({
+            label: code,
+            detail: 'Copy code',
+            tone: 'code',
+            onClick: () => void copyToClipboard(code, 'Code copied.'),
+          }),
+        );
+      });
 
-      if (extraCodes.length) {
-        const codes = document.createElement('div');
-        codes.className = 'verification-secondary-list';
-
-        extraCodes.forEach((code, index) => {
-          codes.append(
-            createVerificationMiniAction({
-              label: code,
-              detail: `Extra code ${index + 1}`,
-              tone: 'code',
-              onClick: () => void copyToClipboard(code, 'Code copied.'),
-            }),
-          );
-        });
-
-        wrapper.append(codes);
-      }
-
+      wrapper.append(list);
       elements.detailSecondary.append(wrapper);
     }
   }
@@ -389,7 +496,8 @@
 
   async function listDomains() {
     const response = await api('/domains');
-    const domains = (response['hydra:member'] || [])
+    const members = Array.isArray(response?.['hydra:member']) ? response['hydra:member'] : [];
+    const domains = members
       .filter((domain) => domain.isActive && !domain.isPrivate)
       .map((domain) => domain.domain)
       .filter(Boolean);
@@ -416,10 +524,14 @@
 
   function formatTimestamp(value) {
     if (!value) {
-      return 'Just now';
+      return '—';
     }
 
     const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return '—';
+    }
+
     const diff = Date.now() - date.getTime();
     const minute = 60_000;
     const hour = 60 * minute;
@@ -429,10 +541,10 @@
       return 'Just now';
     }
     if (diff < hour) {
-      return `${Math.max(1, Math.round(diff / minute))} min ago`;
+      return `${Math.max(1, Math.round(diff / minute))}m ago`;
     }
     if (diff < day) {
-      return `${Math.max(1, Math.round(diff / hour))} hr ago`;
+      return `${Math.max(1, Math.round(diff / hour))}h ago`;
     }
 
     return date.toLocaleString(undefined, {
@@ -445,10 +557,6 @@
 
   function trimTrailingLinkPunctuation(url) {
     return url.replace(/[),.;]+$/g, '');
-  }
-
-  function unique(values) {
-    return [...new Set(values.filter(Boolean))];
   }
 
   function normalizeMessageSummary(message) {
@@ -475,23 +583,91 @@
   }
 
   function detectVerificationContent(detail) {
-    const searchableText = [detail.subject, detail.text, detail.html].filter(Boolean).join('\n');
-    const links = unique(
-      [...searchableText.matchAll(LINK_PATTERN)].map((match) =>
-        trimTrailingLinkPunctuation(match[0]),
-      ),
-    );
+    const strippedHtml = stripHtml(detail.html);
+    const subject = detail.subject || '';
+    const text = detail.text || '';
+    const linkScores = new Map();
 
-    const primaryCode = searchableText.match(CODE_PATTERN)?.[1] || null;
-    const fallbackCodes = [...searchableText.matchAll(FALLBACK_CODE_PATTERN)].map(
-      (match) => match[0],
-    );
-    const codes = unique(primaryCode ? [primaryCode, ...fallbackCodes] : fallbackCodes).slice(0, 5);
+    const addLinkCandidate = (rawUrl, context, anchorText = '') => {
+      const url = trimTrailingLinkPunctuation(decodeHtmlEntities(rawUrl));
+      if (!isOpenableUrl(url) || isLikelyAssetUrl(url)) {
+        return;
+      }
+
+      let score =
+        scoreTextCues(url, POSITIVE_CUES, 14) +
+        scoreTextCues(context, POSITIVE_CUES, 12) +
+        scoreTextCues(anchorText, POSITIVE_CUES, 16) +
+        scoreTextCues(subject, POSITIVE_CUES, 6) -
+        scoreTextCues(url, NEGATIVE_CUES, 22) -
+        scoreTextCues(context, NEGATIVE_CUES, 18) -
+        scoreTextCues(anchorText, NEGATIVE_CUES, 24);
+
+      if (/(?:token|code|auth|verify|confirm|activate)/i.test(url)) {
+        score += 12;
+      }
+
+      const existing = linkScores.get(url);
+      if (existing === undefined || score > existing) {
+        linkScores.set(url, score);
+      }
+    };
+
+    for (const source of [text, strippedHtml]) {
+      for (const match of source.matchAll(new RegExp(LINK_PATTERN))) {
+        const matchedUrl = match[0] ?? '';
+        const start = Math.max(0, (match.index ?? 0) - 80);
+        const end = Math.min(source.length, (match.index ?? 0) + matchedUrl.length + 80);
+        addLinkCandidate(matchedUrl, source.slice(start, end));
+      }
+    }
+
+    for (const match of String(detail.html ?? '').matchAll(new RegExp(HTML_LINK_PATTERN))) {
+      const [, href = '', rawAnchor = ''] = match;
+      addLinkCandidate(href, `${subject} ${stripHtml(rawAnchor)}`, stripHtml(rawAnchor));
+    }
+
+    const sortedLinks = [...linkScores.entries()]
+      .filter(([, score]) => score > -10)
+      .sort((left, right) => right[1] - left[1]);
+    const links = sortedLinks.map(([url]) => url).slice(0, 6);
+    const bestLink = sortedLinks[0] && sortedLinks[0][1] >= 12 ? sortedLinks[0][0] : null;
+
+    const codeScores = new Map();
+    const lines = [subject, text, strippedHtml]
+      .filter(Boolean)
+      .join('\n')
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    for (const line of lines) {
+      for (const pattern of CODE_LINE_PATTERNS) {
+        for (const match of line.matchAll(new RegExp(pattern))) {
+          const code = (match[1] ?? '').trim();
+          if (!code || code.length < 4 || code.length > 14 || !/\d/.test(code)) {
+            continue;
+          }
+          const score =
+            20 + scoreTextCues(line, POSITIVE_CUES, 8) - scoreTextCues(line, NEGATIVE_CUES, 10);
+          const existing = codeScores.get(code);
+          if (existing === undefined || score > existing) {
+            codeScores.set(code, score);
+          }
+        }
+      }
+    }
+
+    const codes = [...codeScores.entries()]
+      .filter(([, score]) => score >= 18)
+      .sort((left, right) => right[1] - left[1])
+      .map(([code]) => code)
+      .slice(0, 5);
 
     return {
       links,
       codes,
-      bestLink: links[0] || null,
+      bestLink,
       bestCode: codes[0] || null,
     };
   }
@@ -509,7 +685,11 @@
       empty.innerHTML = `
         <p class="eyebrow">Inbox</p>
         <h2>No messages yet</h2>
-        <p>Keep this tab open while signing up, then refresh or wait for new mail to arrive.</p>
+        <p>${
+          state.session?.token
+            ? 'Use the temporary address above, then refresh or wait for mail to arrive.'
+            : 'Create a temporary mailbox to begin collecting verification emails.'
+        }</p>
       `;
       elements.messageList.append(empty);
       return;
@@ -526,7 +706,7 @@
       const snippet = fragment.querySelector('[data-message-snippet]');
       const dot = fragment.querySelector('.message-dot');
       const isSelected = message.id === selectedId;
-      const isUnread = !message.seen || state.unreadIds.has(message.id);
+      const isUnread = !message.seen && !state.locallyReadIds.has(message.id);
 
       button.dataset.messageId = message.id;
       button.classList.toggle('is-selected', isSelected);
@@ -561,7 +741,7 @@
     elements.detailSubject.textContent = detail.subject;
     elements.detailFrom.textContent = detail.from;
     elements.detailTime.textContent = formatTimestamp(detail.createdAt);
-    renderVerificationActions(detail, verification);
+    renderVerificationActions(verification);
     elements.detailMeta.innerHTML = '';
 
     renderDetailBody(detail);
@@ -569,7 +749,7 @@
     const chips = [
       `${verification.links.length} ${verification.links.length === 1 ? 'link' : 'links'}`,
       `${verification.codes.length} ${verification.codes.length === 1 ? 'code' : 'codes'}`,
-      detail.seen ? 'Seen' : 'Unread',
+      detail.seen || state.locallyReadIds.has(detail.id) ? 'Read' : 'Unread',
     ];
 
     if (detail.hasAttachments) {
@@ -590,14 +770,16 @@
     if (detail.html?.trim()) {
       const documentFragment = new DOMParser().parseFromString(detail.html, 'text/html');
       sanitizeHtml(documentFragment.body);
-      elements.detailBody.append(...Array.from(documentFragment.body.childNodes));
-      return;
+      if (documentFragment.body.textContent?.trim()) {
+        elements.detailBody.append(...Array.from(documentFragment.body.childNodes));
+        return;
+      }
     }
 
     const paragraphs = (detail.text || '').split(/\n{2,}/).filter(Boolean);
     if (!paragraphs.length) {
       const empty = document.createElement('p');
-      empty.textContent = '[empty message]';
+      empty.textContent = 'No readable body.';
       elements.detailBody.append(empty);
       return;
     }
@@ -610,23 +792,9 @@
   }
 
   function sanitizeHtml(root) {
-    const blockedTags = new Set([
-      'script',
-      'style',
-      'iframe',
-      'object',
-      'embed',
-      'form',
-      'input',
-      'button',
-      'textarea',
-      'select',
-      'option',
-    ]);
-
     for (const element of Array.from(root.querySelectorAll('*'))) {
       const tagName = element.tagName.toLowerCase();
-      if (blockedTags.has(tagName)) {
+      if (BLOCKED_HTML_TAGS.has(tagName)) {
         element.remove();
         continue;
       }
@@ -669,14 +837,16 @@
 
   async function copyToClipboard(value, successMessage) {
     if (!value) {
-      return;
+      return false;
     }
 
     try {
       await navigator.clipboard.writeText(value);
       setStatus(successMessage, 'success');
+      return true;
     } catch {
       setStatus('Clipboard access failed.', 'error');
+      return false;
     }
   }
 
@@ -713,9 +883,10 @@
           state.selectedMessageId = null;
           state.selectedMessage = null;
           state.unreadIds = new Set();
+          state.locallyReadIds = new Set();
           saveSession();
           await refreshInbox();
-          setStatus('Temporary mailbox created.', 'success');
+          setStatus('Temporary mailbox ready.', 'success');
           startPolling();
           return;
         } catch (error) {
@@ -732,14 +903,26 @@
     }
   }
 
-  async function discardMailbox() {
+  function requestDiscardMailbox() {
     if (!state.session) {
       return;
     }
 
-    const confirmed = window.confirm('Discard this mailbox and all cached messages?');
-    if (!confirmed) {
+    if (elements.discardDialog?.showModal) {
+      elements.discardDialog.showModal();
       return;
+    }
+
+    void confirmDiscardMailbox();
+  }
+
+  async function confirmDiscardMailbox() {
+    if (!state.session) {
+      return;
+    }
+
+    if (elements.discardDialog?.open) {
+      elements.discardDialog.close();
     }
 
     setBusy(true);
@@ -749,7 +932,7 @@
       try {
         await api(`/accounts/${state.session.accountId}`, { method: 'DELETE' });
       } catch {
-        // Best effort, same as the extension path.
+        // Best effort.
       }
 
       invalidateAsyncState();
@@ -758,6 +941,7 @@
       state.selectedMessageId = null;
       state.selectedMessage = null;
       state.unreadIds = new Set();
+      state.locallyReadIds = new Set();
       state.lastCheckedAt = null;
       saveSession();
       stopPolling();
@@ -784,7 +968,7 @@
 
     let refreshPromise;
     refreshPromise = (async () => {
-      setStatus('Refreshing inbox…');
+      setStatus('Syncing inbox…');
 
       try {
         const response = await api('/messages', {}, sessionToken);
@@ -792,10 +976,17 @@
           return;
         }
 
-        const summaries = (response['hydra:member'] || []).map(normalizeMessageSummary);
+        const members = Array.isArray(response?.['hydra:member']) ? response['hydra:member'] : [];
+        const summaries = members.map((item) => {
+          const summary = normalizeMessageSummary(item);
+          return state.locallyReadIds.has(summary.id) ? { ...summary, seen: true } : summary;
+        });
+
         state.messages = summaries;
         state.unreadIds = new Set(
-          summaries.filter((message) => !message.seen).map((message) => message.id),
+          summaries
+            .filter((message) => !message.seen && !state.locallyReadIds.has(message.id))
+            .map((message) => message.id),
         );
         state.lastCheckedAt = new Date().toISOString();
 
@@ -818,7 +1009,7 @@
           render();
         }
 
-        setStatus('Mailbox refreshed.', 'success');
+        setStatus('Inbox synced.', 'success');
       } catch (error) {
         if (refreshEpoch !== state.inboxEpoch || sessionToken !== state.session?.token) {
           return;
@@ -833,6 +1024,7 @@
           state.selectedMessage = null;
           state.selectedMessageId = null;
           state.unreadIds = new Set();
+          state.locallyReadIds = new Set();
           state.lastCheckedAt = null;
           saveSession();
           stopPolling();
@@ -880,13 +1072,14 @@
       }
 
       const summary = normalizeMessageSummary(response);
+      state.locallyReadIds.add(messageId);
       state.selectedMessageId = messageId;
       state.selectedMessage = {
         ...summary,
         to: (response.to || []).map((recipient) => recipient.address).filter(Boolean),
         text: response.text?.trim() || '',
         html: normalizeHtml(response.html),
-        seen: Boolean(response.seen),
+        seen: true,
       };
       state.messages = state.messages.map((message) =>
         message.id === messageId ? { ...message, seen: true } : message,
@@ -937,7 +1130,7 @@
     renderStatus();
   }
 
-  async function handleAction(action) {
+  async function handleAction(action, button) {
     if (action === 'create') {
       await createMailbox();
       return;
@@ -949,31 +1142,19 @@
     }
 
     if (action === 'copy-address') {
-      await copyToClipboard(state.session?.address, 'Address copied to clipboard.');
-      return;
-    }
-
-    if (action === 'discard') {
-      await discardMailbox();
-      return;
-    }
-
-    if (action === 'open-link') {
-      const bestLink = state.selectedMessage
-        ? detectVerificationContent(state.selectedMessage).bestLink
-        : null;
-      if (bestLink) {
-        window.open(bestLink, '_blank', 'noopener,noreferrer');
-        setStatus('Opened verification link.', 'success');
+      const ok = await copyToClipboard(state.session?.address, 'Address copied to clipboard.');
+      if (ok && button) {
+        const previous = button.textContent;
+        button.textContent = 'Copied!';
+        window.setTimeout(() => {
+          button.textContent = previous;
+        }, 1500);
       }
       return;
     }
 
-    if (action === 'copy-code') {
-      const bestCode = state.selectedMessage
-        ? detectVerificationContent(state.selectedMessage).bestCode
-        : null;
-      await copyToClipboard(bestCode, 'Code copied to clipboard.');
+    if (action === 'discard') {
+      requestDiscardMailbox();
     }
   }
 
@@ -987,8 +1168,16 @@
 
   document.querySelectorAll('[data-action]').forEach((button) => {
     button.addEventListener('click', () => {
-      void handleAction(button.dataset.action);
+      void handleAction(button.dataset.action, button);
     });
+  });
+
+  elements.discardCancel?.addEventListener('click', () => {
+    elements.discardDialog?.close();
+  });
+
+  elements.discardConfirm?.addEventListener('click', () => {
+    void confirmDiscardMailbox();
   });
 
   elements.detailBack?.addEventListener('click', backToInbox);

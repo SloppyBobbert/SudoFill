@@ -2,40 +2,52 @@
 @source not '../firefox-addon';
 
 @theme {
-  --color-void: #111010;
-  --color-surface: #1a1818;
-  --color-surface-raised: #242121;
-  --color-surface-hover: #2e2a2a;
-  --color-border: #353030;
-  --color-border-dim: #2a2626;
+  --color-void: #09090b;
+  --color-surface: #111114;
+  --color-surface-raised: #18181b;
+  --color-surface-hover: #222228;
+  --color-border: #2a2a32;
+  --color-border-dim: #1e1e24;
 
-  --color-accent: #ef4b4b;
-  --color-accent-hover: #dc3c3c;
-  --color-accent-bg: rgba(239, 75, 75, 0.1);
-  --color-accent-bg-strong: rgba(239, 75, 75, 0.18);
+  --color-accent: #e5484d;
+  --color-accent-hover: #dc3e42;
+  --color-accent-bg: rgba(229, 72, 77, 0.12);
+  --color-accent-bg-strong: rgba(229, 72, 77, 0.2);
 
-  --color-ink: #ede8e4;
-  --color-ink-secondary: #9a9290;
-  --color-ink-muted: #5c5755;
+  --color-success: #34d399;
+  --color-success-bg: rgba(52, 211, 153, 0.1);
+  --color-success-border: rgba(52, 211, 153, 0.24);
 
-  --color-danger: #ef4b4b;
-  --color-danger-bg: rgba(239, 75, 75, 0.08);
-  --color-danger-border: rgba(239, 75, 75, 0.2);
+  --color-warning: #fbbf24;
+  --color-warning-bg: rgba(251, 191, 36, 0.08);
+  --color-warning-border: rgba(251, 191, 36, 0.24);
 
-  --color-unread: #6ea8fe;
-  --color-unread-bg: rgba(110, 168, 254, 0.1);
+  --color-danger: #f87171;
+  --color-danger-bg: rgba(248, 113, 113, 0.1);
+  --color-danger-border: rgba(248, 113, 113, 0.24);
 
-  --font-brand: 'Fraunces', 'Georgia', serif;
-  --font-body: 'Figtree', 'Segoe UI', sans-serif;
+  --color-unread: #38bdf8;
+  --color-unread-bg: rgba(56, 189, 248, 0.12);
 
-  --animate-fade-in: fade-in 0.3s ease-out both;
-  --animate-pulse-unread: pulse-unread 2.5s ease-in-out infinite;
+  --color-ink: #f4f4f5;
+  --color-ink-secondary: #a1a1aa;
+  --color-ink-muted: #71717a;
+
+  --font-sans:
+    'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+  --font-brand:
+    'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+  --font-body:
+    'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --animate-fade-in: fade-in 0.18s ease-out both;
 }
 
 @keyframes fade-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -43,13 +55,9 @@
   }
 }
 
-@keyframes pulse-unread {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(110, 168, 254, 0.4);
-  }
-  50% {
-    box-shadow: 0 0 0 3px rgba(110, 168, 254, 0);
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in {
+    animation: none !important;
   }
 }
 
@@ -58,55 +66,40 @@ body,
 #root {
   width: 100%;
   min-height: 100%;
+  color-scheme: dark;
 }
 
 body {
   margin: 0;
+  background-color: #09090b;
+  color: #f4f4f5;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
 }
 
-/* popup sizing */
+/* Popup sizing (Firefox sizes toolbar popups from <body>). */
 html.popup {
   overflow: hidden;
-  background: #111010;
+  background-color: #09090b;
+}
+
+html.popup body {
+  width: 400px;
+  height: 560px;
+  overflow: hidden;
+}
+
+html.popup #root {
+  height: 100%;
+  min-height: 100%;
+  overflow: hidden;
 }
 
 html.sidepanel {
   height: 100dvh;
   min-height: 100dvh;
   overflow: hidden;
-  background:
-    radial-gradient(circle at top left, rgba(239, 75, 75, 0.08), transparent 32%),
-    radial-gradient(circle at top right, rgba(110, 168, 254, 0.06), transparent 30%), #111010;
-}
-
-html.mailbox-page {
-  min-height: 100dvh;
-  background:
-    radial-gradient(circle at top left, rgba(239, 75, 75, 0.04), transparent 24%),
-    linear-gradient(180deg, rgba(28, 25, 25, 0.32), rgba(17, 16, 16, 0.98)), #111010;
-}
-
-html.sidepanel,
-html.sidepanel body,
-html.sidepanel #root,
-html.mailbox-page body,
-html.mailbox-page #root {
-  min-height: 100%;
-  background-color: #111010;
-  color-scheme: dark;
-}
-
-/* Firefox sizes toolbar popups from <body>, not :root. */
-html.popup body {
-  width: 400px;
-}
-
-html.popup #root,
-html.sidepanel body,
-html.sidepanel #root,
-html.mailbox-page body,
-html.mailbox-page #root {
-  width: 100%;
+  background-color: #09090b;
 }
 
 html.sidepanel body,
@@ -114,49 +107,41 @@ html.sidepanel #root {
   height: 100dvh;
   min-height: 100dvh;
   overflow: hidden;
+  background-color: #09090b;
 }
 
-html.sidepanel body {
-  box-sizing: border-box;
-}
-
-html.sidepanel .sidepanel-scroll-region {
-  overscroll-behavior-y: none;
-  background-color: #111010;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-html.sidepanel .sidepanel-scroll-region::-webkit-scrollbar {
-  display: none;
-}
-
-html.popup .popup-scroll-region {
-  overscroll-behavior-y: none;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-html.popup .popup-scroll-region::-webkit-scrollbar {
-  display: none;
-}
-
-html.popup body,
-html.popup #root {
-  height: 100%;
+html.mailbox-page,
+html.mailbox-page body,
+html.mailbox-page #root {
   min-height: 100%;
-  overflow: hidden;
+  background-color: #09090b;
 }
 
-/* grain texture */
-html:not(.mailbox-page) #root::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.03;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
-  background-repeat: repeat;
-  background-size: 200px 200px;
-  z-index: 999;
+/* Subtle dark scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2a2a32 transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: #2a2a32;
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: #3f3f46;
+}
+
+.popup-scroll-region,
+.sidepanel-scroll-region {
+  overscroll-behavior-y: none;
 }

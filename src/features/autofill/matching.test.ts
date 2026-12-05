@@ -271,4 +271,11 @@ describe('resolveAutofillMatch', () => {
     );
     expect(resolveAutofillMatch('username', profile, { inputType: 'email' })).toBeNull();
   });
+
+  it('recognizes MM, DD, YYYY split DOB placeholders while keeping combined MM/DD/YYYY as birthDateIso', () => {
+    expect(resolveAutofillMatch('mm birthday', profile)?.field).toBe('birthMonth');
+    expect(resolveAutofillMatch('dd birthday', profile)?.field).toBe('birthDay');
+    expect(resolveAutofillMatch('yyyy birthday', profile)?.field).toBe('birthYear');
+    expect(resolveAutofillMatch('dob mm/dd/yyyy', profile)?.field).toBe('birthDateIso');
+  });
 });

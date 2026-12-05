@@ -39,21 +39,24 @@ function hasAnyToken(key: string, tokens: string[]) {
 function isSplitDobField(key: string) {
   return (
     hasAnyToken(key, ['bday day', 'birth day', 'dob day', 'day of birth']) ||
-    (hasToken(key, 'day') && hasAnyToken(key, ['birth', 'dob', 'date of birth'])) ||
+    (hasAnyToken(key, ['day', 'dd']) &&
+      hasAnyToken(key, ['birth', 'dob', 'date of birth', 'birthday'])) ||
     hasAnyToken(key, ['bday month', 'birth month', 'dob month', 'date of birth month']) ||
-    (hasToken(key, 'month') && hasAnyToken(key, ['birth', 'dob', 'date of birth'])) ||
+    (hasAnyToken(key, ['month', 'mm']) &&
+      hasAnyToken(key, ['birth', 'dob', 'date of birth', 'birthday'])) ||
     hasToken(key, 'birthmonth') ||
     hasAnyToken(key, ['bday year', 'birth year', 'dob year', 'date of birth year']) ||
-    (hasToken(key, 'year') && hasAnyToken(key, ['birth', 'dob', 'date of birth'])) ||
+    (hasAnyToken(key, ['year', 'yyyy']) &&
+      hasAnyToken(key, ['birth', 'dob', 'date of birth', 'birthday'])) ||
     hasToken(key, 'birthyear')
   );
 }
 
 function hasDobPartToken(key: string, part: 'day' | 'month' | 'year') {
   const tokensByPart = {
-    day: ['day', 'bday day', 'birth day', 'dob day', 'day of birth', 'birthday'],
-    month: ['month', 'bday month', 'birth month', 'dob month', 'birthmonth'],
-    year: ['year', 'bday year', 'birth year', 'dob year', 'birthyear'],
+    day: ['day', 'dd', 'bday day', 'birth day', 'dob day', 'day of birth'],
+    month: ['month', 'mm', 'bday month', 'birth month', 'dob month', 'birthmonth'],
+    year: ['year', 'yyyy', 'bday year', 'birth year', 'dob year', 'birthyear'],
   } as const;
 
   return hasAnyToken(key, [...tokensByPart[part]]);
@@ -104,7 +107,7 @@ function birthDayValues(profile: GeneratedProfile) {
   return [...new Set([profile.birthDay, String(Number(profile.birthDay))].filter(Boolean))];
 }
 
-function sexValues(sex: GeneratedProfile['sex']) {
+export function sexValues(sex: GeneratedProfile['sex']) {
   switch (sex) {
     case 'female':
       return ['female', 'f', 'woman'];
@@ -231,20 +234,26 @@ function resolveDobMatch(
   profile: GeneratedProfile,
 ): AutofillFieldMatch | null {
   const isSplitDob = isSplitDobField(normalizedKey);
+  const hasMonth = hasDobPartToken(normalizedKey, 'month');
+  const hasDay = hasDobPartToken(normalizedKey, 'day');
+  const hasYear = hasDobPartToken(normalizedKey, 'year');
+  const partCount = [hasMonth, hasDay, hasYear].filter(Boolean).length;
 
-  if (isSplitDob && hasDobPartToken(normalizedKey, 'month')) {
-    return {
-      field: 'birthMonth',
-      values: birthMonthValues(profile),
-    };
-  }
+  if (isSplitDob && partCount === 1) {
+    if (hasMonth) {
+      return {
+        field: 'birthMonth',
+        values: birthMonthValues(profile),
+      };
+    }
 
-  if (isSplitDob && hasDobPartToken(normalizedKey, 'day')) {
-    return { field: 'birthDay', values: birthDayValues(profile) };
-  }
+    if (hasDay) {
+      return { field: 'birthDay', values: birthDayValues(profile) };
+    }
 
-  if (isSplitDob && hasDobPartToken(normalizedKey, 'year')) {
-    return { field: 'birthYear', values: [profile.birthYear] };
+    if (hasYear) {
+      return { field: 'birthYear', values: [profile.birthYear] };
+    }
   }
 
   if (

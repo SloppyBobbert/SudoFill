@@ -46,6 +46,10 @@ export interface AutofillContentRequest {
   profile: GeneratedProfile;
 }
 
+export interface AutofillUndoRequest {
+  type: 'autofill:undo';
+}
+
 export type AutofillFailureReason = 'no-fields' | 'payload' | 'runtime';
 
 export interface AutofillContentResponse {
@@ -55,6 +59,12 @@ export interface AutofillContentResponse {
   inferredUsername?: string;
   error?: string;
   reason?: AutofillFailureReason;
+}
+
+export interface AutofillUndoResponse {
+  ok: boolean;
+  restoredCount: number;
+  error?: string;
 }
 
 export interface AutofillUsageHistoryEntry {

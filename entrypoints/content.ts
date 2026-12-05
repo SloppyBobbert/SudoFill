@@ -1,9 +1,11 @@
 import type {
   AutofillContentRequest,
   AutofillContentResponse,
+  AutofillUndoRequest,
+  AutofillUndoResponse,
   GeneratedProfile,
 } from '../src/features/autofill/types';
-import { fillProfile } from '../src/features/autofill/content';
+import { fillProfile, undoLastFill } from '../src/features/autofill/content';
 import { fillVerificationCode } from '../src/features/email/verification-code-fill';
 import type { VerificationPopupPayload } from '../src/features/email/verification-popup';
 import type { VerificationContentCommand } from '../src/features/email/types';
@@ -48,13 +50,27 @@ export default defineContentScript({
   main() {
     getWebExtensionApi().runtime.onMessage.addListener(
       (
-        message: AutofillContentRequest | VerificationPopupRequest | VerificationContentCommand,
+        message:
+          | AutofillContentRequest
+          | AutofillUndoRequest
+          | VerificationPopupRequest
+          | VerificationContentCommand,
         _sender,
-        sendResponse: (response: AutofillContentResponse | { ok: boolean; error?: string }) => void,
+        sendResponse: (
+          response:
+            | AutofillContentResponse
+            | AutofillUndoResponse
+            | { ok: boolean; error?: string },
+        ) => void,
       ) => {
         if (message.type === 'verification:fill-code') {
           const didFill = fillVerificationCode(message.code);
           sendResponse({ ok: didFill });
+          return true;
+        }
+
+        if (message.type === 'autofill:undo') {
+          sendResponse(undoLastFill());
           return true;
         }
 

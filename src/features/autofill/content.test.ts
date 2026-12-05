@@ -2,7 +2,12 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { fillProfile, getTargetFormForTesting, getTargetRootForTesting } from './content';
+import {
+  fillProfile,
+  getTargetFormForTesting,
+  getTargetRootForTesting,
+  undoLastFill,
+} from './content';
 
 const profile = {
   firstName: 'Ada',
@@ -1051,5 +1056,66 @@ describe('content autofill targeting', () => {
     expect(result.ok).toBe(true);
     expect((document.querySelector('[name="day"]') as HTMLSelectElement).value).toBe('5');
     expect((document.querySelector('[name="gender"]') as HTMLSelectElement).value).toBe('F');
+  });
+
+  it('fills MM/DD/YYYY split DOB inputs inside a DOB-labelled container', async () => {
+    document.body.innerHTML = `
+      <form id="signup" aria-label="Create account">
+        <label>Email <input name="email" /></label>
+        <div aria-label="Birthday">
+          <input name="b_m" placeholder="MM" />
+          <input name="b_d" placeholder="DD" />
+          <input name="b_y" placeholder="YYYY" />
+        </div>
+        <button type="submit">Create account</button>
+      </form>
+    `;
+
+    const result = await fillProfile(profile, document);
+
+    expect(result.ok).toBe(true);
+    expect((document.querySelector('[name="b_m"]') as HTMLInputElement).value).toBe('01');
+    expect((document.querySelector('[name="b_d"]') as HTMLInputElement).value).toBe('15');
+    expect((document.querySelector('[name="b_y"]') as HTMLInputElement).value).toBe('1990');
+  });
+
+  it('fills matching sex radio buttons, skips already-checked groups, and supports undo', async () => {
+    document.body.innerHTML = `
+      <form id="signup" aria-label="Create account">
+        <label>Email <input name="email" /></label>
+        <fieldset>
+          <legend>Gender</legend>
+          <label><input type="radio" name="gender" value="female" /> Female</label>
+          <label><input type="radio" name="gender" value="male" /> Male</label>
+        </fieldset>
+        <button type="submit">Create account</button>
+      </form>
+    `;
+
+    const femaleRadio = document.querySelector('input[value="female"]') as HTMLInputElement;
+    const maleRadio = document.querySelector('input[value="male"]') as HTMLInputElement;
+    const emailInput = document.querySelector('[name="email"]') as HTMLInputElement;
+
+    const result = await fillProfile(profile, document);
+
+    expect(result.ok).toBe(true);
+    expect(femaleRadio.checked).toBe(true);
+    expect(maleRadio.checked).toBe(false);
+    expect(emailInput.value).toBe('ada@example.com');
+
+    // Re-running autofill with another profile does not override the already-checked radio group.
+    await fillProfile({ ...profile, sex: 'male' }, document);
+    expect(femaleRadio.checked).toBe(true);
+    expect(maleRadio.checked).toBe(false);
+
+    // Undoing restores both the text input and the radio selection.
+    const undoResult = undoLastFill(document);
+    expect(undoResult).toEqual({ ok: true, restoredCount: 2, error: undefined });
+    expect(emailInput.value).toBe('');
+    expect(femaleRadio.checked).toBe(false);
+
+    const secondUndo = undoLastFill(document);
+    expect(secondUndo.ok).toBe(false);
+    expect(secondUndo.restoredCount).toBe(0);
   });
 });

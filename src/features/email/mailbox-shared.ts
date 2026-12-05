@@ -10,7 +10,11 @@ import {
 import { getOrCreateSessionProfile } from '../autofill/session-profile';
 import { appendAutofillUsageHistoryEntry } from '../autofill/history';
 import { getStoredAutofillSettings } from '../autofill/settings';
-import type { AutofillContentResponse, GeneratedProfile } from '../autofill/types';
+import type {
+  AutofillContentResponse,
+  AutofillUndoResponse,
+  GeneratedProfile,
+} from '../autofill/types';
 import { getWebExtensionApi } from '../../lib/webext';
 import { callWebExtensionApi } from '../../lib/webext-async';
 import type {
@@ -479,5 +483,70 @@ export async function runMailboxAutofillFlow({
     const message = getAutofillErrorMessage(error, activeTab);
     setAutofillStatus({ tone: 'error', message });
     setActionStatus?.({ tone: 'error', message });
+  }
+}
+
+function isAutofillUndoResponse(value: unknown): value is AutofillUndoResponse {
+  return (
+    Boolean(value) &&
+    typeof value === 'object' &&
+    typeof (value as AutofillUndoResponse).ok === 'boolean' &&
+    typeof (value as AutofillUndoResponse).restoredCount === 'number'
+  );
+}
+
+/**
+ * Restores field values written by the most recent autofill pass in the active tab.
+ */
+export async function undoLastAutofillOnPage({
+  setAutofillStatus,
+  setActionStatus,
+  onUndone,
+}: {
+  setAutofillStatus: AutofillStatusSetter;
+  setActionStatus?: AutofillStatusSetter;
+  onUndone?: () => void;
+}): Promise<boolean> {
+  let activeTab: chrome.tabs.Tab | undefined;
+
+  try {
+    activeTab = await getPageInteractionTab();
+    const tabError = normalizeAutofillTabError(activeTab);
+
+    if (tabError || activeTab?.id === undefined) {
+      setAutofillStatus({
+        tone: 'error',
+        message: tabError ?? 'Open a page first, then try undoing autofill again.',
+      });
+      return false;
+    }
+
+    const rawResponse = await callWebExtensionApi<unknown>('tabs', 'sendMessage', activeTab.id, {
+      type: 'autofill:undo',
+    });
+
+    if (!isAutofillUndoResponse(rawResponse)) {
+      setAutofillStatus({ tone: 'error', message: getInvalidAutofillResponseMessage() });
+      return false;
+    }
+
+    if (!rawResponse.ok) {
+      setAutofillStatus({
+        tone: 'error',
+        message: rawResponse.error ?? 'No recent autofill changes to undo.',
+      });
+      return false;
+    }
+
+    const message = `Reverted ${rawResponse.restoredCount} ${rawResponse.restoredCount === 1 ? 'field' : 'fields'}.`;
+    onUndone?.();
+    setAutofillStatus({ tone: 'success', message });
+    setActionStatus?.({ tone: 'success', message });
+    return true;
+  } catch (error) {
+    const message = getAutofillErrorMessage(error, activeTab);
+    setAutofillStatus({ tone: 'error', message });
+    setActionStatus?.({ tone: 'error', message });
+    return false;
   }
 }

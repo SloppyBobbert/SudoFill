@@ -1,5 +1,5 @@
-import { prioritizeDobValues, resolveAutofillMatch } from './matching';
-import type { AutofillContentResponse, GeneratedProfile } from './types';
+import { prioritizeDobValues, resolveAutofillMatch, sexValues } from './matching';
+import type { AutofillContentResponse, AutofillUndoResponse, GeneratedProfile } from './types';
 
 type FillableElement = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 const FILLABLE_SELECTOR = 'input, select, textarea';
@@ -182,16 +182,21 @@ function getNearbyLabelText(element: FillableElement) {
 }
 
 function getNearbyDobGroupingText(element: FillableElement) {
+  const placeholder =
+    element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement
+      ? element.placeholder
+      : '';
   const nameLike = [
     element instanceof HTMLInputElement || element instanceof HTMLSelectElement ? element.name : '',
     element.id,
     element.getAttribute('aria-label') ?? '',
     element.getAttribute('autocomplete') ?? '',
+    placeholder,
   ]
     .join(' ')
     .toLowerCase();
 
-  if (!/(month|day|year)/.test(nameLike)) return '';
+  if (!/(month|day|year|\bmm\b|\bdd\b|\byyyy\b)/.test(nameLike)) return '';
 
   const container = element.closest('div, li, section, article, fieldset');
   if (!container) return '';
@@ -244,6 +249,10 @@ export function buildFieldKey(element: FillableElement) {
 }
 
 export function hasExistingUserValue(element: FillableElement) {
+  if (element instanceof HTMLInputElement && element.type === 'radio') {
+    return element.checked;
+  }
+
   return element.value.trim().length > 0;
 }
 
@@ -329,15 +338,64 @@ function getElementContext(element: FillableElement) {
   };
 }
 
+function hasCheckedRadioSibling(element: HTMLInputElement) {
+  if (!element.name) {
+    return element.checked;
+  }
+
+  const scopeNode = element.form ?? element.getRootNode();
+  const candidates =
+    scopeNode instanceof Document ||
+    scopeNode instanceof ShadowRoot ||
+    scopeNode instanceof HTMLElement
+      ? [...scopeNode.querySelectorAll('input[type="radio"]')]
+      : [];
+
+  return candidates.some(
+    (candidate) =>
+      candidate instanceof HTMLInputElement && candidate.name === element.name && candidate.checked,
+  );
+}
+
+function getSexRadioMatch(element: HTMLInputElement, profile: GeneratedProfile) {
+  if (profile.sex === 'unspecified' || hasCheckedRadioSibling(element)) {
+    return null;
+  }
+
+  const groupMatch = resolveAutofillMatch(buildFieldKey(element), profile);
+  if (groupMatch?.field !== 'sex') {
+    return null;
+  }
+
+  const allowedValues = sexValues(profile.sex);
+  const optionCandidates = [
+    element.value,
+    getAssociatedLabelText(element),
+    element.getAttribute('aria-label') ?? '',
+  ]
+    .map((candidate) => candidate.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (!allowedValues.some((allowed) => optionCandidates.includes(allowed))) {
+    return null;
+  }
+
+  return groupMatch;
+}
+
 function getFieldMatch(element: FillableElement, profile: GeneratedProfile, allowPassword = false) {
   if (element.disabled) return null;
   if (
     element instanceof HTMLInputElement &&
-    ['hidden', 'submit', 'button', 'checkbox', 'radio'].includes(element.type)
+    ['hidden', 'submit', 'button', 'checkbox'].includes(element.type)
   ) {
     return null;
   }
   if (hasExistingUserValue(element)) return null;
+
+  if (element instanceof HTMLInputElement && element.type === 'radio') {
+    return getSexRadioMatch(element, profile);
+  }
 
   const match = resolveAutofillMatch(buildFieldKey(element), profile, {
     allowPassword,
@@ -483,6 +541,12 @@ function dispatchFillEvents(element: FillableElement, value: string, isTextInput
 }
 
 function assignValue(element: FillableElement, values: string[]) {
+  if (element instanceof HTMLInputElement && element.type === 'radio') {
+    element.checked = true;
+    dispatchFillEvents(element, element.value, false);
+    return true;
+  }
+
   if (element instanceof HTMLSelectElement) {
     const matchingOption = values
       .map((value) => value.trim().toLowerCase())
@@ -858,6 +922,74 @@ function selectTargetScope(
   };
 }
 
+interface FillUndoRecord {
+  element: FillableElement;
+  previousValue: string;
+  previousChecked: boolean;
+  isRadio: boolean;
+}
+
+const lastFillUndoByDocument = new WeakMap<Document, FillUndoRecord[]>();
+
+function captureUndoRecord(element: FillableElement): FillUndoRecord {
+  const isRadio = element instanceof HTMLInputElement && element.type === 'radio';
+  return {
+    element,
+    previousValue: element.value,
+    previousChecked: isRadio ? element.checked : false,
+    isRadio,
+  };
+}
+
+function restoreFillRecord(record: FillUndoRecord): boolean {
+  const { element } = record;
+  if (!element.isConnected) {
+    return false;
+  }
+
+  if (element instanceof HTMLInputElement && record.isRadio) {
+    element.checked = record.previousChecked;
+    dispatchFillEvents(element, element.value, false);
+    return true;
+  }
+
+  if (element instanceof HTMLSelectElement) {
+    element.value = record.previousValue;
+    dispatchFillEvents(element, record.previousValue, false);
+    return true;
+  }
+
+  const setter = getValueSetter(element);
+  if (setter) {
+    setter.call(element, record.previousValue);
+  } else {
+    element.value = record.previousValue;
+  }
+  dispatchFillEvents(element, record.previousValue, true);
+  return true;
+}
+
+/**
+ * Restores field values changed during the most recent autofill run in a document.
+ */
+export function undoLastFill(doc: Document = document): AutofillUndoResponse {
+  const records = lastFillUndoByDocument.get(doc) ?? [];
+  lastFillUndoByDocument.delete(doc);
+
+  let restoredCount = 0;
+  for (let index = records.length - 1; index >= 0; index -= 1) {
+    if (restoreFillRecord(records[index]!)) {
+      restoredCount += 1;
+    }
+  }
+
+  return {
+    ok: restoredCount > 0,
+    restoredCount,
+    error: restoredCount > 0 ? undefined : 'No recent autofill changes to undo.',
+  };
+}
+
 async function yieldToNextTick() {
   await new Promise<void>((resolve) => setTimeout(resolve, 100));
 }
@@ -884,11 +1016,12 @@ export async function fillProfile(
         (targetAnalysis.strongSignupIntent || targetAnalysis.hasPasswordSetupCue)));
 
   const filledFields = new Set<string>();
+  const undoRecords: FillUndoRecord[] = [];
   let filledCount = 0;
   // Bounded rescans catch dependent selects like country -> state without turning
   // autofill into an open-ended DOM watcher.
   const maxPasses = 6;
-  let shouldKeepRescanning = false;
+  let remainingSelectRescans = 0;
 
   for (let pass = 0; pass < maxPasses; pass += 1) {
     const prioritizedElements = getVisibleEditableFillableElements(doc).filter((element) =>
@@ -902,12 +1035,14 @@ export async function fillProfile(
       const match = getFieldMatch(element, profile, allowPasswordFill);
       if (!match) continue;
 
+      const snapshotRecord = captureUndoRecord(element);
       const didFill = assignValue(
         element,
         prioritizeValuesForElement(element, match.field, match.values.filter(Boolean)),
       );
       if (!didFill) continue;
 
+      undoRecords.push(snapshotRecord);
       highlightFilledElement(element);
       filledCount += 1;
       filledFields.add(match.field);
@@ -917,15 +1052,22 @@ export async function fillProfile(
       }
     }
 
-    shouldKeepRescanning ||= didFillSelect;
-
-    if (!didFillAny && !shouldKeepRescanning) break;
-
-    if (pass < maxPasses - 1) {
-      if (didFillSelect || shouldKeepRescanning) {
-        await yieldToNextTick();
+    if (didFillSelect) {
+      remainingSelectRescans = 2;
+    } else if (!didFillAny) {
+      if (remainingSelectRescans <= 0) {
+        break;
       }
+      remainingSelectRescans -= 1;
     }
+
+    if (pass < maxPasses - 1 && (didFillSelect || remainingSelectRescans > 0)) {
+      await yieldToNextTick();
+    }
+  }
+
+  if (undoRecords.length > 0) {
+    lastFillUndoByDocument.set(doc, undoRecords);
   }
 
   return {

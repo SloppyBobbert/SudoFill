@@ -19,6 +19,8 @@ import {
   getMailTmMessage,
   listMailTmMessages,
   listAvailableMailTmDomains,
+  markMailTmMessageSeen,
+  refreshMailTmToken,
 } from './mail-tm';
 
 const alphanumericMock = faker.string.alphanumeric as unknown as ReturnType<typeof vi.fn>;
@@ -472,5 +474,68 @@ describe('mail-tm', () => {
     const result = await deleteMailTmAccount(session);
 
     expect(result.isOk()).toBe(true);
+  });
+
+  it('refreshes an expired token using existing credentials', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(mockJsonResponse({ token: 'refreshed-token' }));
+
+    const result = await refreshMailTmToken('user@example.com', 'secret');
+
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      expect(result.value).toBe('refreshed-token');
+    }
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.mail.tm/token',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ address: 'user@example.com', password: 'secret' }),
+      }),
+    );
+  });
+
+  it('marks messages as seen and swallows PATCH failures', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(mockJsonResponse({}, { status: 200 }))
+      .mockRejectedValueOnce(new Error('network error'));
+
+    const firstResult = await markMailTmMessageSeen('token-1', 'msg-1');
+    const secondResult = await markMailTmMessageSeen('token-1', 'msg-2');
+
+    expect(firstResult.isOk()).toBe(true);
+    expect(secondResult.isOk()).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.mail.tm/messages/msg-1',
+      expect.objectContaining({
+        method: 'PATCH',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer token-1',
+          'Content-Type': 'application/merge-patch+json',
+        }),
+        body: JSON.stringify({ seen: true }),
+      }),
+    );
+  });
+
+  it('handles non-array hydra:member payloads safely', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(mockJsonResponse({ 'hydra:member': null }))
+      .mockResolvedValueOnce(mockJsonResponse({ 'hydra:member': 'invalid' }));
+
+    const domains = await listAvailableMailTmDomains();
+    const messages = await listMailTmMessages('token-1');
+
+    expect(domains.isErr()).toBe(true);
+    if (domains.isErr()) {
+      expect(domains.error.type).toBe('mail-tm-no-domain');
+    }
+
+    expect(messages.isOk()).toBe(true);
+    if (messages.isOk()) {
+      expect(messages.value).toEqual([]);
+    }
   });
 });

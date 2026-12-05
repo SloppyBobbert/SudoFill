@@ -11,6 +11,7 @@ import { generateAutofillProfile } from '../autofill/profile';
 import { appendAutofillUsageHistoryEntry } from '../autofill/history';
 import { getStoredAutofillSettings } from '../autofill/settings';
 import type { AutofillContentResponse } from '../autofill/types';
+import { getWebExtensionApi } from '../../lib/webext';
 import { callWebExtensionApi } from '../../lib/webext-async';
 import type {
   MailboxCommand,
@@ -50,12 +51,51 @@ export function toTransportFailureResponse(
 }
 
 export function formatTimestamp(value: string) {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return '—';
+  }
+
   return new Intl.DateTimeFormat(undefined, {
     hour: 'numeric',
     minute: '2-digit',
     month: 'short',
     day: 'numeric',
-  }).format(new Date(value));
+  }).format(date);
+}
+
+export function getExtensionUrl(path: string) {
+  return getWebExtensionApi().runtime.getURL(path);
+}
+
+export function subscribeToMailboxSnapshots(
+  onSnapshot: (snapshot: MailboxSnapshot) => void,
+): () => void {
+  const runtime = getWebExtensionApi()?.runtime;
+
+  if (!runtime?.onMessage?.addListener || !runtime?.onMessage?.removeListener) {
+    return () => undefined;
+  }
+
+  const listener = (message: unknown) => {
+    if (
+      message &&
+      typeof message === 'object' &&
+      'type' in message &&
+      message.type === 'mailbox:snapshot-updated' &&
+      'snapshot' in message &&
+      message.snapshot &&
+      typeof message.snapshot === 'object'
+    ) {
+      onSnapshot(message.snapshot as MailboxSnapshot);
+    }
+  };
+
+  runtime.onMessage.addListener(listener);
+  return () => {
+    runtime.onMessage.removeListener(listener);
+  };
 }
 
 export async function sendMailboxCommand(command: MailboxCommand) {
@@ -386,13 +426,14 @@ export async function runMailboxAutofillFlow({
         }
       })();
 
+      const historyEntryId = globalThis.crypto?.randomUUID?.() ?? `history-${Date.now()}`;
+
       try {
         if (siteUrl && siteHostname) {
           const saveNameDetails = settings.saveUsageHistoryDetails.name;
           const saveAgeDetails = settings.saveUsageHistoryDetails.age;
           const saveAddressDetails = settings.saveUsageHistoryDetails.address;
           const savePasswordDetails = settings.savePasswordToUsageHistory;
-          const historyEntryId = globalThis.crypto?.randomUUID?.() ?? `history-${Date.now()}`;
 
           await appendAutofillUsageHistoryEntry({
             id: historyEntryId,
@@ -416,7 +457,7 @@ export async function runMailboxAutofillFlow({
       } catch (error) {
         console.warn('Failed to persist autofill usage history', {
           error,
-          historyEntryId: 'unavailable',
+          historyEntryId,
           siteHostname,
           siteUrl,
         });

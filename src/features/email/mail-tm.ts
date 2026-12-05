@@ -7,6 +7,7 @@ import { extractMailboxVerificationDetails } from './verification-extractor';
 import type { ActiveMailboxSession, MailboxMessageDetail, MailboxMessageSummary } from './types';
 
 const MAIL_TM_API_BASE_URL = 'https://api.mail.tm';
+const MAIL_TM_REQUEST_TIMEOUT_MS = 15_000;
 
 interface MailTmCollection<T> {
   'hydra:member': T[];
@@ -47,14 +48,39 @@ interface MailTmMessageDetailResponse extends MailTmMessageListItem {
  * Performs a Mail.tm API request and normalizes transport and response errors.
  */
 function mailTmFetch<T>(path: string, init?: RequestInit): ResultAsync<T, MailboxError> {
-  return ResultAsync.fromPromise(fetch(`${MAIL_TM_API_BASE_URL}${path}`, init), (error) =>
-    toUnexpectedMailboxError(error, 'Mail.tm request failed'),
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller
+    ? setTimeout(() => {
+        controller.abort();
+      }, MAIL_TM_REQUEST_TIMEOUT_MS)
+    : null;
+
+  const requestInit: RequestInit = controller
+    ? { ...init, signal: init?.signal ?? controller.signal }
+    : (init ?? {});
+
+  return ResultAsync.fromPromise(
+    fetch(`${MAIL_TM_API_BASE_URL}${path}`, requestInit).finally(() => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+    }),
+    (error) =>
+      error instanceof Error && error.name === 'AbortError'
+        ? {
+            type: 'unexpected' as const,
+            message: 'Mail.tm request timed out',
+          }
+        : toUnexpectedMailboxError(error, 'Mail.tm request failed'),
   ).andThen((response) => {
     if (!response.ok) {
       return errAsync({
         type: 'mail-tm-request' as const,
         status: response.status,
-        message: `Mail.tm request failed with ${response.status}`,
+        message:
+          response.status === 429
+            ? 'Mail.tm rate limit reached (429)'
+            : `Mail.tm request failed with ${response.status}`,
       });
     }
 
@@ -69,7 +95,8 @@ function mailTmFetch<T>(path: string, init?: RequestInit): ResultAsync<T, Mailbo
  */
 export function listAvailableMailTmDomains(): ResultAsync<string[], MailboxError> {
   return mailTmFetch<MailTmCollection<MailTmDomain>>('/domains').andThen((response) => {
-    const domains = response['hydra:member']
+    const members = Array.isArray(response?.['hydra:member']) ? response['hydra:member'] : [];
+    const domains = members
       .filter((item) => item.isActive && !item.isPrivate)
       .map((item) => item.domain);
 
@@ -211,6 +238,24 @@ export function createMailTmSession(): ResultAsync<ActiveMailboxSession, Mailbox
   });
 }
 
+export function refreshMailTmToken(
+  address: string,
+  password: string,
+): ResultAsync<string, MailboxError> {
+  return mailTmFetch<MailTmToken>('/token', createMailTmJsonRequest({ address, password })).andThen(
+    (tokenResponse) => {
+      if (!tokenResponse?.token) {
+        return errAsync({
+          type: 'unexpected' as const,
+          message: 'Mail.tm returned an invalid token response',
+        });
+      }
+
+      return okAsync(tokenResponse.token);
+    },
+  );
+}
+
 /**
  * Lists message summaries for an authenticated Mail.tm mailbox.
  */
@@ -219,7 +264,32 @@ export function listMailTmMessages(
 ): ResultAsync<MailboxMessageSummary[], MailboxError> {
   return mailTmFetch<MailTmCollection<MailTmMessageListItem>>('/messages', {
     headers: createMailTmAuthHeaders(token),
-  }).map((response) => response['hydra:member'].map(normalizeMessageSummary));
+  }).map((response) => {
+    const members = Array.isArray(response?.['hydra:member']) ? response['hydra:member'] : [];
+    return members.map(normalizeMessageSummary);
+  });
+}
+
+/**
+ * Best-effort marks a Mail.tm message as seen on the server.
+ */
+export function markMailTmMessageSeen(
+  token: string,
+  messageId: string,
+): ResultAsync<void, MailboxError> {
+  return ResultAsync.fromPromise(
+    fetch(`${MAIL_TM_API_BASE_URL}/messages/${messageId}`, {
+      method: 'PATCH',
+      headers: {
+        ...createMailTmAuthHeaders(token),
+        'Content-Type': 'application/merge-patch+json',
+      },
+      body: JSON.stringify({ seen: true }),
+    }),
+    (error) => toUnexpectedMailboxError(error, 'Failed to mark Mail.tm message as seen'),
+  )
+    .andThen(() => okAsync(undefined))
+    .orElse(() => okAsync(undefined));
 }
 
 /**

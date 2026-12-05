@@ -11,6 +11,8 @@ import {
   deleteMailTmAccount,
   getMailTmMessage,
   listMailTmMessages,
+  markMailTmMessageSeen,
+  refreshMailTmToken,
 } from '../src/features/email/mail-tm';
 import { EMPTY_MAILBOX_SNAPSHOT, toMailboxSnapshot } from '../src/features/email/state';
 import { createCommandHandler } from '../src/features/email/command-router';
@@ -28,11 +30,13 @@ import type {
   MailboxSnapshot,
 } from '../src/features/email/types';
 import { callWebExtensionApi } from '../src/lib/webext-async';
+import { getWebExtensionApi } from '../src/lib/webext';
 
 const MAILBOX_STORAGE_KEY = 'email.activeMailbox';
 const MAILBOX_ALARM_NAME = 'email.pollMailbox';
-const UI_OPEN_POLL_INTERVAL_MS = 500;
-const UI_CLOSED_POLL_INTERVAL_MS = 1_000;
+const UI_OPEN_POLL_INTERVAL_MS = 4_000;
+const UI_CLOSED_POLL_INTERVAL_MS = 8_000;
+const MAX_POLL_BACKOFF_MS = 30_000;
 const UI_ACTIVE_WINDOW_MS = 60_000;
 const FALLBACK_ALARM_PERIOD_MINUTES = 5;
 
@@ -42,9 +46,10 @@ let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let pollInFlight: Promise<void> | null = null;
 let pendingForcedPoll = false;
 let pendingForcedPollWaiters: Array<() => void> = [];
+let consecutivePollFailures = 0;
 const openMailboxUiInstanceIds = new Map<string, number>();
 let lastMailboxUiClosedAt = 0;
-let lastVerificationPopupMessageId: string | null = null;
+const shownVerificationPopupMessageIds = new Set<string>();
 
 type ActionLikeApi = {
   onClicked?: {
@@ -159,23 +164,32 @@ function setBadge(
     return okAsync(undefined);
   }
 
-  const setBadgeBackgroundColor = actionApi.setBadgeBackgroundColor;
-  const setBadgeText = actionApi.setBadgeText;
   const hasUnread = notificationCount > 0;
 
   return fromBrowserPromise(
-    setBadgeBackgroundColor({
-      color: error ? '#b91c1c' : hasUnread ? '#f97316' : '#2563eb',
-    }),
+    Promise.resolve(
+      actionApi.setBadgeBackgroundColor({
+        color: error ? '#e5484d' : hasUnread ? '#f97316' : '#38bdf8',
+      }),
+    ),
     'Failed to update extension badge',
   ).andThen(() =>
     fromBrowserPromise(
-      setBadgeText({
-        text: error ? '!' : hasUnread ? String(Math.min(notificationCount, 99)) : '',
-      }),
+      Promise.resolve(
+        actionApi.setBadgeText?.({
+          text: error ? '!' : hasUnread ? String(Math.min(notificationCount, 99)) : '',
+        }),
+      ),
       'Failed to update extension badge',
     ),
   );
+}
+
+function broadcastSnapshot() {
+  void callWebExtensionApi('runtime', 'sendMessage', {
+    type: 'mailbox:snapshot-updated',
+    snapshot: currentSnapshot,
+  }).catch(() => undefined);
 }
 
 function updateSnapshot(snapshot: MailboxSnapshot): ResultAsync<void, MailboxError> {
@@ -183,6 +197,7 @@ function updateSnapshot(snapshot: MailboxSnapshot): ResultAsync<void, MailboxErr
     ...snapshot,
     pollingActive: shouldPollActively(),
   };
+  broadcastSnapshot();
   return setBadge(activeSession?.browserNotificationMessageIds.length ?? 0, currentSnapshot.error);
 }
 
@@ -201,7 +216,13 @@ function shouldPollActively() {
 }
 
 function getNextPollDelayMs() {
-  return isMailboxUiOpen() ? UI_OPEN_POLL_INTERVAL_MS : UI_CLOSED_POLL_INTERVAL_MS;
+  const baseDelay = isMailboxUiOpen() ? UI_OPEN_POLL_INTERVAL_MS : UI_CLOSED_POLL_INTERVAL_MS;
+
+  if (consecutivePollFailures <= 0) {
+    return baseDelay;
+  }
+
+  return Math.min(MAX_POLL_BACKOFF_MS, baseDelay * 2 ** consecutivePollFailures);
 }
 
 function schedulePoll() {
@@ -237,6 +258,8 @@ function replaceSession(
   snapshot?: Partial<MailboxSnapshot>,
 ): ResultAsync<void, MailboxError> {
   activeSession = session;
+  consecutivePollFailures = 0;
+  shownVerificationPopupMessageIds.clear();
   return writeSessionToStorage()
     .andThen(() => ensureFallbackAlarm(Boolean(session)))
     .andThen(() => {
@@ -260,16 +283,26 @@ function syncMessages(
   const browserNotificationMessageIds = new Set(session.browserNotificationMessageIds);
 
   for (const message of nextMessages) {
-    if (!session.knownMessageIds.includes(message.id)) {
-      unreadMessageIds.add(message.id);
+    if (!previousKnownMessageIds.has(message.id)) {
+      if (!message.seen) {
+        unreadMessageIds.add(message.id);
+      }
       if (!isMailboxUiOpen()) {
         browserNotificationMessageIds.add(message.id);
       }
+    } else if (message.seen) {
+      unreadMessageIds.delete(message.id);
     }
   }
 
-  session.messages = nextMessages;
-  session.knownMessageIds = nextMessages.map((message) => message.id);
+  const normalizedMessages = nextMessages.map((message) => {
+    const locallySeen =
+      previousKnownMessageIds.has(message.id) && !unreadMessageIds.has(message.id);
+    return message.seen || locallySeen ? { ...message, seen: true } : message;
+  });
+
+  session.messages = normalizedMessages;
+  session.knownMessageIds = normalizedMessages.map((message) => message.id);
   session.unreadMessageIds = [...unreadMessageIds].filter((messageId) =>
     nextMessageIds.has(messageId),
   );
@@ -283,7 +316,7 @@ function syncMessages(
     session.selectedMessage = null;
   }
 
-  return nextMessages.filter((message) => !previousKnownMessageIds.has(message.id));
+  return normalizedMessages.filter((message) => !previousKnownMessageIds.has(message.id));
 }
 
 function isMailboxMessageDetail(
@@ -303,59 +336,59 @@ function isCurrentSession(session: ActiveMailboxSession) {
   return activeSession === session;
 }
 
+function withTokenRefresh<T>(
+  session: ActiveMailboxSession,
+  operation: (token: string) => ResultAsync<T, MailboxError>,
+): ResultAsync<T, MailboxError> {
+  return operation(session.token).orElse((error) => {
+    if (error.type !== 'mail-tm-request' || error.status !== 401 || !isCurrentSession(session)) {
+      return errAsync(error);
+    }
+
+    return refreshMailTmToken(session.address, session.password).andThen((nextToken) => {
+      if (!isCurrentSession(session)) {
+        return errAsync(error);
+      }
+
+      session.token = nextToken;
+      return writeSessionToStorage().andThen(() => operation(nextToken));
+    });
+  });
+}
+
 async function tryShowVerificationPopup(
   session: ActiveMailboxSession,
   newMessages: ActiveMailboxSession['messages'],
 ) {
   try {
     const settings = await getStoredAutofillSettings();
-    if (!settings.showVerificationAssistPopup) return;
+    if (!settings.showVerificationAssistPopup || !isCurrentSession(session)) return;
 
     for (const summary of newMessages) {
-      if (summary.id === lastVerificationPopupMessageId) continue;
-
-      lastVerificationPopupMessageId = summary.id;
+      if (shownVerificationPopupMessageIds.has(summary.id)) continue;
 
       const message = await getMailTmMessage(session.token, summary.id).match(
         (value) => value,
         () => null,
       );
-      if (!message) {
-        if (lastVerificationPopupMessageId === summary.id) {
-          lastVerificationPopupMessageId = null;
-        }
-        continue;
-      }
+      if (!isCurrentSession(session)) return;
+      if (!message) continue;
 
       const [activeTab] = await callWebExtensionApi<chrome.tabs.Tab[]>('tabs', 'query', {
         active: true,
         currentWindow: true,
       });
-
-      if (activeTab?.id == null || !activeTab.url) {
-        if (lastVerificationPopupMessageId === summary.id) {
-          lastVerificationPopupMessageId = null;
-        }
-        continue;
-      }
+      if (!isCurrentSession(session)) return;
+      if (activeTab?.id == null || !activeTab.url) continue;
 
       const activeHostname = getHostnameFromUrl(activeTab.url);
-      if (!activeHostname) {
-        if (lastVerificationPopupMessageId === summary.id) {
-          lastVerificationPopupMessageId = null;
-        }
-        continue;
-      }
+      if (!activeHostname) continue;
 
       const payload = buildVerificationPopupPayload(message);
       if (
         !payload ||
-        lastVerificationPopupMessageId !== summary.id ||
         !isVerificationPopupRelevant(activeHostname, message.verification, message.from)
       ) {
-        if (lastVerificationPopupMessageId === summary.id) {
-          lastVerificationPopupMessageId = null;
-        }
         continue;
       }
 
@@ -364,10 +397,9 @@ async function tryShowVerificationPopup(
           type: 'verification:show-popup',
           payload,
         });
+        if (!isCurrentSession(session)) return;
+        shownVerificationPopupMessageIds.add(summary.id);
       } catch {
-        if (lastVerificationPopupMessageId === summary.id) {
-          lastVerificationPopupMessageId = null;
-        }
         continue;
       }
 
@@ -403,7 +435,7 @@ function pollMailbox(force = false) {
       return;
     }
 
-    await listMailTmMessages(session.token)
+    await withTokenRefresh(session, (token) => listMailTmMessages(token))
       .andThen((messages) => {
         if (!isCurrentSession(session)) {
           return okAsync(undefined);
@@ -414,7 +446,9 @@ function pollMailbox(force = false) {
         void tryShowVerificationPopup(session, newMessages);
 
         if (session.selectedMessageId && (!session.selectedMessage || force)) {
-          return getMailTmMessage(session.token, session.selectedMessageId).andThen((message) => {
+          return withTokenRefresh(session, (token) =>
+            getMailTmMessage(token, session.selectedMessageId!),
+          ).andThen((message) => {
             if (!isCurrentSession(session)) {
               return okAsync(undefined);
             }
@@ -431,6 +465,7 @@ function pollMailbox(force = false) {
           return okAsync(undefined);
         }
 
+        consecutivePollFailures = 0;
         return writeSessionToStorage();
       })
       .andThen(() => {
@@ -440,13 +475,16 @@ function pollMailbox(force = false) {
 
         return updateSnapshot(toMailboxSnapshot(session));
       })
-      .orElse((error) =>
-        !isCurrentSession(session)
-          ? okAsync(undefined)
-          : updateSnapshot(
-              toMailboxSnapshot(session, { error: toMailboxErrorMessage(error) }),
-            ).orElse(() => okAsync(undefined)),
-      );
+      .orElse((error) => {
+        if (!isCurrentSession(session)) {
+          return okAsync(undefined);
+        }
+
+        consecutivePollFailures += 1;
+        return updateSnapshot(
+          toMailboxSnapshot(session, { error: toMailboxErrorMessage(error) }),
+        ).orElse(() => okAsync(undefined));
+      });
 
     const shouldRunForcedFollowUp = pendingForcedPoll;
     const forcedPollWaiters = pendingForcedPollWaiters;
@@ -502,7 +540,7 @@ function openMessage(messageId: string): ResultAsync<void, MailboxError> {
     });
   }
 
-  return getMailTmMessage(session.token, messageId)
+  return withTokenRefresh(session, (token) => getMailTmMessage(token, messageId))
     .andThen((message) => {
       if (!isCurrentSession(session)) {
         return okAsync(undefined);
@@ -514,6 +552,8 @@ function openMessage(messageId: string): ResultAsync<void, MailboxError> {
       session.messages = session.messages.map((summary) =>
         summary.id === messageId ? { ...summary, seen: true } : summary,
       );
+
+      void markMailTmMessageSeen(session.token, messageId);
 
       if (!isCurrentSession(session)) {
         return okAsync(undefined);
@@ -620,18 +660,24 @@ function handleCommandError(error: unknown, command: MailboxCommand): Promise<Ma
 }
 
 export default defineBackground(() => {
+  const webext = getWebExtensionApi();
   configureSidePanelActionBehavior();
   registerChromeSidePanelActionHandler();
 
-  void restoreMailboxFromSessionStorage().orElse((error) =>
-    updateSnapshot({
-      ...EMPTY_MAILBOX_SNAPSHOT,
-      status: 'error',
-      error: toMailboxErrorMessage(error),
-    }).orElse(() => okAsync(undefined)),
-  );
+  const sessionReadyPromise = restoreMailboxFromSessionStorage()
+    .orElse((error) =>
+      updateSnapshot({
+        ...EMPTY_MAILBOX_SNAPSHOT,
+        status: 'error',
+        error: toMailboxErrorMessage(error),
+      }).orElse(() => okAsync(undefined)),
+    )
+    .match(
+      () => undefined,
+      () => undefined,
+    );
 
-  chrome.runtime.onMessage.addListener(
+  webext.runtime.onMessage.addListener(
     (
       message: MailboxCommand | MailboxUiVisibilityMessage,
       _sender,
@@ -644,43 +690,46 @@ export default defineBackground(() => {
         message.type === 'mailbox-ui-visibility' &&
         'visible' in message
       ) {
-        if (typeof message.instanceId !== 'string' || !message.instanceId) {
+        void sessionReadyPromise.then(() => {
+          if (typeof message.instanceId !== 'string' || !message.instanceId) {
+            sendResponse({ ok: true, snapshot: currentSnapshot } as MailboxResponse);
+            return;
+          }
+
+          if (message.visible) {
+            openMailboxUiInstanceIds.set(message.instanceId, Date.now());
+          } else {
+            openMailboxUiInstanceIds.delete(message.instanceId);
+          }
+
+          let clearedNotificationIds = false;
+          if (!isMailboxUiOpen()) {
+            lastMailboxUiClosedAt = Date.now();
+          } else if (activeSession?.browserNotificationMessageIds.length) {
+            activeSession.browserNotificationMessageIds = [];
+            clearedNotificationIds = true;
+          }
+
+          if (clearedNotificationIds) {
+            void writeSessionToStorage().orElse(() => okAsync(undefined));
+          }
+
+          schedulePoll();
+          currentSnapshot = {
+            ...currentSnapshot,
+            pollingActive: shouldPollActively(),
+          };
+          void setBadge(
+            activeSession?.browserNotificationMessageIds.length ?? 0,
+            currentSnapshot.error,
+          );
           sendResponse({ ok: true, snapshot: currentSnapshot } as MailboxResponse);
-          return true;
-        }
-
-        if (message.visible) {
-          openMailboxUiInstanceIds.set(message.instanceId, Date.now());
-        } else {
-          openMailboxUiInstanceIds.delete(message.instanceId);
-        }
-
-        let clearedNotificationIds = false;
-        if (!isMailboxUiOpen()) {
-          lastMailboxUiClosedAt = Date.now();
-        } else if (activeSession?.browserNotificationMessageIds.length) {
-          activeSession.browserNotificationMessageIds = [];
-          clearedNotificationIds = true;
-        }
-
-        if (clearedNotificationIds) {
-          void writeSessionToStorage().orElse(() => okAsync(undefined));
-        }
-
-        schedulePoll();
-        currentSnapshot = {
-          ...currentSnapshot,
-          pollingActive: shouldPollActively(),
-        };
-        void setBadge(
-          activeSession?.browserNotificationMessageIds.length ?? 0,
-          currentSnapshot.error,
-        );
-        sendResponse({ ok: true, snapshot: currentSnapshot } as MailboxResponse);
+        });
         return true;
       }
 
-      void handleCommand(message)
+      void sessionReadyPromise
+        .then(() => handleCommand(message))
         .then(sendResponse)
         .catch((error) => {
           void handleCommandError(error, message).then(sendResponse);
@@ -689,9 +738,15 @@ export default defineBackground(() => {
     },
   );
 
-  chrome.alarms.onAlarm.addListener((alarm: chrome.alarms.Alarm) => {
-    if (alarm.name === MAILBOX_ALARM_NAME && activeSession) {
-      void pollMailbox();
+  webext.alarms.onAlarm.addListener((alarm: chrome.alarms.Alarm) => {
+    if (alarm.name !== MAILBOX_ALARM_NAME) {
+      return;
     }
+
+    void sessionReadyPromise.then(() => {
+      if (activeSession) {
+        void pollMailbox();
+      }
+    });
   });
 });

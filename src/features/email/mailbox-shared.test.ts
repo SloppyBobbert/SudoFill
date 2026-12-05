@@ -8,6 +8,7 @@ import { callWebExtensionApi } from '../../lib/webext-async';
 import {
   fillVerificationCodeOnPage,
   fillVerificationCodeOnPageForContext,
+  formatTimestamp,
   getPageInteractionTab,
 } from './mailbox-shared';
 
@@ -132,5 +133,10 @@ describe('mailbox shared tab selection', () => {
     await expect(
       fillVerificationCodeOnPageForContext('123456', { preferredHostname: 'example.com' }),
     ).resolves.toEqual({ ok: false, reason: 'transport' });
+  });
+
+  it('returns an em-dash for invalid timestamps instead of throwing', () => {
+    expect(formatTimestamp('not-a-valid-date')).toBe('—');
+    expect(formatTimestamp('')).toBe('—');
   });
 });
